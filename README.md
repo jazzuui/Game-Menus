@@ -39,7 +39,7 @@ From the moment the game's window appears, Start Menu covers the game's start sc
 | --- | --- |
 | **Start game** | Starts the game. Once the game's start screen is up, Start Menu presses A for it, shows "Loading" meanwhile and steps aside when the game's loading screen comes. The line under it names the playthrough it goes on with, its newest save's mission and its story %: "Playthrough 1 · First Impressions · 50%". |
 | **Saves** | The playthroughs: see [Saves](#saves-playthroughs). |
-| **Settings** | Nothing yet: a place for the game's settings later. |
+| **Settings** | Nothing yet: a place for the Startup menu's settings later. The game's own settings can't be here, at least for now: the game has its Settings page only in the pause menu, once the game world has loaded, and there's no way yet for a mod to open it from the start screen. |
 | **Manage Mods** | Opens Manage Mods' page in the menu, to turn mods on or off and change their settings before the game loads. Only with Manage Mods 3.4.0 or later installed; without it the row isn't there. |
 | **Quit** | Closes the game without starting it, as closing its window does. |
 
