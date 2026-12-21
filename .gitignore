@@ -1,0 +1,11 @@
+# Build output
+*.obj
+*.exp
+*.lib
+*.res
+*.pdb
+*.dll
+*.asi
+*.exe
+/StartMenu/test/standin/
+/ManageMods/out/
