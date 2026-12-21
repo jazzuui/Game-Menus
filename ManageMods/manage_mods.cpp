@@ -166,7 +166,7 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.5.0";
+constexpr const char* kVersion = "3.5.1";
 constexpr char kRowLabel[] = "Manage Mods";
 constexpr char kTitle[] = "MANAGE MODS";
 constexpr wchar_t kOwnFolder[] = L"ManageMods";   // under the mods folder: backups, the restart's log
@@ -2313,12 +2313,14 @@ const Known kKnown[] = {
     {L"achievements", "Achievements", "Achievements to unlock, with a toast for each and a list of them all.",
      "Its list has these settings too: open the list, then Settings.", "github.com/Sumo1433/SumoNoir-Achievements",
      nullptr},
+    {L"framedvi", "FramedVI",
+     "Your camera photos as the phone's wallpaper, and a lock screen with the game's time, the weather and the "
+     "phone's reminders.",
+     nullptr, "github.com/jazzuui/FramedVI", nullptr},
     {L"modmee", "ModMee", "Gives Lucia the look of another person, picked in its editor.", nullptr,
      "github.com/Modmee/modmee-character-editor", nullptr},
     {L"phonekit", "Phone Kit", "Lets mods add apps of their own to the phone.", nullptr,
      "github.com/dazacode/phone-kit", nullptr},
-    {L"phonewallpaper", "Phone Wallpaper", "Your camera photos as the phone's wallpaper.", nullptr,
-     "github.com/jazzuui/PhoneWallpaper", nullptr},
     {L"streetscene", "Street Scene", "Street races against rivals in free roam.", nullptr,
      "github.com/null-pointer-it/vise-street-scene", nullptr},
     {L"variableweather", "VarIable Weather Everywhere",

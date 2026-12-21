@@ -166,7 +166,7 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.5.0";
+constexpr const char* kVersion = "3.5.1";
 constexpr char kRowLabel[] = "Manage Mods";
 constexpr char kTitle[] = "MANAGE MODS";
 constexpr wchar_t kOwnFolder[] = L"ManageMods";   // under the mods folder: backups, the restart's log

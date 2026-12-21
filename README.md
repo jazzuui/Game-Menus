@@ -12,7 +12,7 @@ Each one works without the other. With both, Start Menu's Manage Mods row opens 
 
 ![Start Menu: Start game, Saves, Settings, Manage Mods and Quit under the game's logo, on a darkened sunset](docs/start-menu.jpg)
 
-**Download: [Start Menu 1.4.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.4.0) · [Manage Mods 3.5.0](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.0)**
+**Download: [Start Menu 1.4.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.4.0) · [Manage Mods 3.5.1](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.1)**
 
 ## What you need
 
@@ -237,7 +237,7 @@ While the page waits for a key ("Press a key"), it takes the next key you press 
 - keys a settings file has no name for: Enter, Tab, Shift and so on (the arrows and Space have names: Left, Right, Up, Down and Space);
 - keys the mod says it can't use.
 
-A key that another of the mod's keys has is swapped with it. A key the game uses under VODKA (H for the headlights, say) is taken, and the page says the game sees it too: VODKA reads the keyboard for the game, and no plugin can keep a key from it. (Not for a key the mod marks `alone=1`, such as Phone Wallpaper's window keys: where that key works, the mod holds the keys and the game gets none.) The page also says when another mod turned on has the same key.
+A key that another of the mod's keys has is swapped with it. A key the game uses under VODKA (H for the headlights, say) is taken, and the page says the game sees it too: VODKA reads the keyboard for the game, and no plugin can keep a key from it. (Not for a key the mod marks `alone=1`, such as FramedVI's window keys: where that key works, the mod holds the keys and the game gets none.) The page also says when another mod turned on has the same key.
 
 A key is written the way the mod's notes name keys: PageUp, Home, F11, NumPad5, a letter, or a code like 0x4A when the notes only allow codes. When the notes allow keys held together (Ctrl+Shift+A), hold Ctrl, Shift or Alt with the key.
 
@@ -247,11 +247,11 @@ Every mod is on the page, and a mod with a settings file found as above has its 
 
 ```ini
 [mod]
-name=Phone Wallpaper
-version=1.7.0
+name=FramedVI
+version=2.0.1
 about=What the mod does, in a sentence or two.
 link=github.com/owner/repo  ; its page (url= and github= work too)
-file=PhoneWallpaper.ini     ; its settings file, beside this one (or a full path)
+file=FramedVI.ini           ; its settings file, beside this one (or a full path)
 live=1                      ; 1: the mod takes a changed key at once
 
 [key]                       ; one section per key, in the page's order
@@ -330,7 +330,7 @@ The source (`ManageMods/manage_mods.cpp`, near "the page opened from the start m
 ### Installing Manage Mods
 
 1. Close the game.
-2. Download `ManageMods-3.5.0.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.0) and open it.
+2. Download `ManageMods-3.5.1.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.1) and open it.
 3. Copy `ManageMods.asi` from the zip's `plugins` folder into `<VODKA>\plugins`.
 4. Start the game. The row joins the pause menu once the game has loaded.
 
@@ -402,6 +402,9 @@ You need Visual Studio 2022 (or its Build Tools) with C++. Manage Mods' source a
 - Start game and Quit at the left of the game's start screen, on the darkened sunset, with the keyboard, the mouse or an Xbox controller.
 
 ### Manage Mods
+
+**3.5.1**
+- FramedVI, Phone Wallpaper's new name: the page knows it by its new file, `FramedVI.asi`, with its GitHub page, for when its folder has no `modsettings.ini`.
 
 **3.5.0**
 - The page in the start menu stands out from the sunset behind it: plum boxes with a coral line along their tops behind the list, the info panel and the notes, and the title on its own.

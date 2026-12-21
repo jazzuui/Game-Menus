@@ -1,4 +1,4 @@
-Manage Mods 3.5.0 - every installed mod in the pause menu, and Save & Quit
+Manage Mods 3.5.1 - every installed mod in the pause menu, and Save & Quit
 ==========================================================================
 
 What it does
@@ -207,10 +207,9 @@ and says why:
 A key that another of the mod's keys has is swapped with it. A key the game
 uses under VODKA (H for the headlights, say) is taken, and the page says the
 game sees it too: VODKA reads the keyboard for the game, and no plugin can
-keep a key from it. (Not for a key the mod marks alone=1, such as Phone
-Wallpaper's window keys: where that key works, the mod holds the keys and the
-game gets none.) The page also says when another mod turned on has the same
-key.
+keep a key from it. (Not for a key the mod marks alone=1, such as FramedVI's
+window keys: where that key works, the mod holds the keys and the game gets
+none.) The page also says when another mod turned on has the same key.
 
 A key is written the way the mod's notes name keys: PageUp, Home, F11,
 NumPad5, a letter, or a code like 0x4A when the notes only allow codes. When
@@ -225,11 +224,11 @@ in the mods folder (%LOCALAPPDATA%\larp\mods, or LARP_MODS_DIR), saved as
 UTF-8:
 
   [mod]
-  name=Phone Wallpaper
-  version=1.5.2
+  name=FramedVI
+  version=2.0.1
   about=What the mod does, in a sentence or two.
   link=github.com/owner/repo  ; its page (url= and github= work too)
-  file=PhoneWallpaper.ini     ; its settings file, beside this one (or a full path)
+  file=FramedVI.ini           ; its settings file, beside this one (or a full path)
   live=1                      ; 1: the mod takes a changed key at once
 
   [key]                       ; one section per key, in the page's order
@@ -359,7 +358,7 @@ It needs vise.h and vise\game_ui.hpp (VISE 0.9's sdk\include) and
 modsettings.hpp: it looks in the include folder beside it, then in
 ..\phone_wallpaper\include; for another folder, set
 MODSETTINGS_INCLUDE=/I <that folder> first. modsettings.hpp is the same file
-as in Phone Wallpaper's source.
+as in FramedVI's source.
 
 <VODKA> is the launcher's VODKA folder,
 %LOCALAPPDATA%\AmericasLauncher\sources\vodka. "This folder" is the one this
@@ -368,6 +367,12 @@ README is in: ManageMods in the mods folder. That is
 (it hands the game that mods folder), and %LOCALAPPDATA%\larp\mods\ManageMods
 when the game starts without one. VISE loads plugins only from plugins\, so
 the spare copy here does nothing until it is copied there.
+
+Changes in 3.5.1
+----------------
+  - FramedVI, Phone Wallpaper's new name: the page knows it by its new
+    file, FramedVI.asi, with its GitHub page (github.com/jazzuui/FramedVI),
+    for when its folder has no modsettings.ini.
 
 Changes in 3.5.0
 ----------------
