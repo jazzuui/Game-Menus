@@ -53,7 +53,11 @@
 // after its name (Achievements.dll.disabled), a VISE plugin or script goes
 // into the ".disabled" folder of its folder (plugins\.disabled\X.asi), the
 // Phone Kit apps of a mod into Phone Kit's apps\.disabled. Turning it on moves
-// them back. A file renamed ".off" counts as turned off too.
+// them back. A file renamed ".off" counts as turned off too. A mod's helper
+// plugin goes with it (3.5.3: ViceLiving's ViceLivingLink.asi). A mod turned
+// off runs on until the game restarts: when it puts one of its files back
+// meanwhile (ViceLiving does, once the game has loaded, after the start menu's
+// page turned it off), the script tick turns that file off again.
 //
 // Save & Restart: once saved, rundll32 runs this plugin's RestartGameW, which
 // waits (a minute at most) for the game to end and starts it again as it was
@@ -86,9 +90,9 @@
 // mods folder beside vodka.exe), VISE's plugins (plugins\*.asi, not VISE's
 // own) and VISE's scripts (scripts\*.luau), and the ones turned off. Whether
 // the game has each loaded, and why VISE refused one (its log). A mod's
-// version: its modsettings.ini, its file's version resource, its script's
-// VERSION, the version written after its name in its file or its log, or the
-// size of a release this page knows. A mod's settings: the keys its
+// version: its modsettings.ini, its file's version resource, the size of a
+// release this page knows, its script's VERSION, or the version written after
+// its name in its file or its log. A mod's settings: the keys its
 // modsettings.ini lists (a folder of the mods folder named after it:
 // modsettings.hpp), and every setting of its settings file, found by its name
 // beside it, in a folder of its name, or in the larp folder. The notes above
@@ -167,7 +171,7 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.5.2";
+constexpr const char* kVersion = "3.5.3";
 constexpr char kRowLabel[] = "Manage Mods";
 constexpr char kTitle[] = "MANAGE MODS";
 constexpr wchar_t kOwnFolder[] = L"ManageMods";   // under the mods folder: backups, the restart's log

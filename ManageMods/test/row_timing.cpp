@@ -2,7 +2,8 @@
 // added, and (2.0.1) that an Accept VISE gives the row while the game runs
 // goes on to the game; (3.2.0) the Save & Quit row below it, end to end
 // with a stand-in game: its natives, a saves folder, the overlay and a
-// window for the close. Usage: row_timing.exe <ManageMods.asi>
+// window for the close; (3.5.3) that a mod turned off in the start menu stays
+// off when it puts its files back. Usage: row_timing.exe <ManageMods.asi>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -397,7 +398,7 @@ int wmain(int argc, wchar_t** argv)
         const auto host = make_host(true);
         vise_plugin_info_v1 info{};
         check(init(&host, &info) == VISE_OK, "1: init");
-        check(std::string(info.version.data, info.version.len) == "3.4.0", "1: version 3.4.0");
+        check(std::string(info.version.data, info.version.len) == "3.5.3", "1: version 3.5.3");
         check(g.attempts == 0, "1: no row while VISE loads the plugin");
         check(logged("joins the pause menu, below Settings, with \"Save & Quit\" below it, once the game has loaded"),
               "1: the log says it waits, and Save & Quit with it");
@@ -1020,6 +1021,87 @@ int wmain(int argc, wchar_t** argv)
                                       data + L"\\7952987A\\saves\\0009000000000001", data + L"\\7952987A\\saves",
                                       data + L"\\7952987A", data, mods})
             RemoveDirectoryW(f.c_str());
+    }
+    // 8. ViceLiving turned off in the start menu (3.5.3), end to end: the
+    //    start menu's page (ManageModsStartOpen) turns it off, its three files
+    //    go; the game goes on without a restart, ViceLiving puts its phone's
+    //    two files back once the game has loaded, and the script tick turns
+    //    them off again.
+    {
+        wchar_t temp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, temp);
+        const std::wstring runner = std::wstring(temp) + L"row_timing_living";
+        const std::wstring mods = runner + L"\\mods", plugins = runner + L"\\plugins", scripts = runner + L"\\scripts";
+        for (const std::wstring& f : {runner, mods, plugins, scripts})
+            CreateDirectoryW(f.c_str(), nullptr);
+        const std::wstring own = plugins + L"\\ViceLiving.asi", link = plugins + L"\\ViceLivingLink.asi";
+        const std::wstring phone = scripts + L"\\vice_living_phone.luau";
+        const std::wstring own_off = plugins + L"\\.disabled\\ViceLiving.asi";
+        const std::wstring link_off = plugins + L"\\.disabled\\ViceLivingLink.asi";
+        const std::wstring phone_off = scripts + L"\\.disabled\\vice_living_phone.luau";
+        for (const std::wstring* f : {&own_off, &link_off, &phone_off})
+            DeleteFileW(f->c_str());
+        const auto there = [](const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+        const std::wstring copy = plugins + L"\\ManageMods.asi";
+        CopyFileW(argv[1], copy.c_str(), FALSE);
+        write(own, std::string(2729472, 'x'));
+        write(link, std::string(210432, 'l'));
+        write(phone, "local VERSION = \"1.16\"\n");
+        SetEnvironmentVariableW(L"LARP_MODS_DIR", mods.c_str());
+        HMODULE m3 = LoadLibraryW(copy.c_str());
+        check(m3 != nullptr && m3 != m, "8: the plugin's copy in a runner's plugins folder loads");
+        const auto init3 = m3 ? reinterpret_cast<InitFn>(GetProcAddress(m3, "vise_plugin_init")) : nullptr;
+        const auto shutdown3 = m3 ? reinterpret_cast<ShutdownFn>(GetProcAddress(m3, "vise_plugin_shutdown")) : nullptr;
+        const auto open = m3 ? reinterpret_cast<void* (*)(int32_t, void*)>(GetProcAddress(m3, "ManageModsStartOpen")) : nullptr;
+        const auto input = m3 ? reinterpret_cast<int32_t (*)(void*, int32_t, int32_t, int32_t, int32_t)>(
+                                    GetProcAddress(m3, "ManageModsStartInput"))
+                              : nullptr;
+        const auto state = m3 ? reinterpret_cast<int32_t (*)(void*)>(GetProcAddress(m3, "ManageModsStartState")) : nullptr;
+        const auto close = m3 ? reinterpret_cast<void (*)(void*)>(GetProcAddress(m3, "ManageModsStartClose")) : nullptr;
+        if (init3 && shutdown3 && open && input && state && close) {
+            g = Fake{};
+            g.frames = true;
+            const auto host = make_host(true);
+            vise_plugin_info_v1 info{};
+            check(init3(&host, &info) == VISE_OK, "8: init");
+            void* page = open(0, nullptr);
+            check(page && logged("page opened from the start menu: 1 mod(s) found") && logged("(ViceLiving 1.17"),
+                  "8: the start menu's page lists one mod, ViceLiving 1.17");
+            const auto press = [&](int32_t vk) {
+                input(page, 1, vk, 0, 0);
+                input(page, 2, vk, 0, 0);
+            };
+            press(VK_LEFT);     // off
+            press(VK_ESCAPE);   // out: it asks
+            press(VK_RETURN);   // Ok
+            check(state(page) == 1 && !there(own) && !there(link) && !there(phone) && there(own_off) && there(link_off) &&
+                      there(phone_off),
+                  "8: turned off there: its three files are gone from where the game loads them");
+            close(page);
+            // Start game: ViceLiving was loaded already. The game loads, the
+            // scripts run.
+            g.tick(g.tick_user, 0.016);
+            CopyFileW(link_off.c_str(), link.c_str(), FALSE);
+            CopyFileW(phone_off.c_str(), phone.c_str(), FALSE);
+            check(there(link) && there(phone), "8: ViceLiving puts its phone's two files back");
+            for (int i = 0; i < 24 && (there(link) || there(phone)); ++i) {
+                Sleep(100);
+                ++g.frame;
+                g.tick(g.tick_user, 0.1);
+            }
+            check(!there(own) && !there(link) && !there(phone) && there(own_off) && there(link_off) && there(phone_off) &&
+                      count_logged("was back after the mod was turned off: turned off again") == 2,
+                  "8: ... and the script tick turns them off again, in the log too");
+            shutdown3(&host);
+        } else {
+            check(false, "8: the plugin's functions");
+        }
+        SetEnvironmentVariableW(L"LARP_MODS_DIR", nullptr);
+        for (const std::wstring* f : {&own, &link, &phone, &own_off, &link_off, &phone_off})
+            DeleteFileW(f->c_str());
+        for (const std::wstring& f : {plugins + L"\\.disabled", scripts + L"\\.disabled", scripts, mods})
+            RemoveDirectoryW(f.c_str());
+        // The copy stays loaded (pinned) until this test ends, as in 6.
     }
     for (const auto& line : g.log)
         std::printf("    log: %s\n", line.c_str());

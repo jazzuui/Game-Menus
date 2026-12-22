@@ -232,6 +232,169 @@
                   "either slash; not an app of a longer name's folder");
             remove_folder(top);
         }
+        // 3.5.3: ViceLiving 1.17: its helper plugin and its phone's script are
+        // its files, with one switch for the three; its phone is its own (no
+        // Phone Kit needed). What it puts back while it runs on after it was
+        // turned off is turned off again.
+        {
+            const std::wstring top = root + L"_viceliving", run3 = top + L"\\runner";
+            const std::wstring mods3 = run3 + L"\\mods", plugins3 = run3 + L"\\plugins", scripts3 = run3 + L"\\scripts";
+            const std::wstring apps3 = scripts3 + L"\\phone_kit\\apps";
+            const std::wstring own = plugins3 + L"\\ViceLiving.asi", link = plugins3 + L"\\ViceLivingLink.asi";
+            const std::wstring phone = scripts3 + L"\\vice_living_phone.luau";
+            const std::wstring own_off = plugins3 + L"\\.disabled\\ViceLiving.asi";
+            const std::wstring link_off = plugins3 + L"\\.disabled\\ViceLivingLink.asi";
+            const std::wstring phone_off = scripts3 + L"\\.disabled\\vice_living_phone.luau";
+            const std::string phone_text = "-- Vice Living's phone\nlocal VERSION = \"1.16\"\n";
+            const auto there = [](std::initializer_list<const std::wstring*> paths) {
+                return std::all_of(paths.begin(), paths.end(), [](const std::wstring* p) { return path_exists(*p); });
+            };
+            const auto gone = [](std::initializer_list<const std::wstring*> paths) {
+                return std::none_of(paths.begin(), paths.end(), [](const std::wstring* p) { return path_exists(*p); });
+            };
+            remove_folder(top);
+            for (const std::wstring& f : {top, run3, mods3, plugins3, scripts3, scripts3 + L"\\phone_kit", apps3})
+                CreateDirectoryW(f.c_str(), nullptr);
+            write_file(own, std::string(2729472, 'x'));   // 1.17's size
+            // The helper: a real .dll, to have it loaded as the game has it.
+            wchar_t system[MAX_PATH] = {};
+            GetSystemDirectoryW(system, MAX_PATH);
+            const bool have_link = CopyFileW((std::wstring(system) + L"\\version.dll").c_str(), link.c_str(), FALSE) != 0;
+            write_file(phone, phone_text);
+            Places at3;
+            at3.user_mods = mods3;
+            at3.runner_mods = mods3;
+            at3.plugins = plugins3;
+            at3.scripts = scripts3;
+            at3.self = L"ManageMods.asi";
+            at3.vise_own = vise_own_plugins(std::nullopt);
+            at3.vise_log = "[ERROR] plugin 'ViceLivingLink.asi' rejected host ABI 1.8 (plugin declared ABI 1.9; "
+                           "vise_plugin_init returned abi_mismatch)\n";
+            bool link_loads = true;
+            Env le = env;
+            le.turned = std::make_shared<std::vector<std::wstring>>();
+            le.off = std::make_shared<OffFiles>();
+            le.loaded = [&link_loads](const std::wstring& path) {
+                const std::wstring name = lower(leaf(path));
+                return name == L"viceliving.asi" || name == L"vise-luau.asi" || (link_loads && name == L"vicelivinglink.asi");
+            };
+            std::vector<std::string> said;
+            le.log = [&said](const std::string& text) { said.push_back(text); };
+            const auto find3 = [&] { return find_mods(at3, le); };
+            const auto turn3 = [&](bool on) {   // its switch, then Ok
+                Page p;
+                p.mods = find3();
+                if (p.mods.empty())
+                    return false;
+                set_on(p, 0, on);
+                return commit(p, le) && !any_changes(p) && p.mods[0].on == on;
+            };
+
+            std::vector<ModRow> rows = find3();
+            check(have_link && rows.size() == 1 && rows[0].name == "ViceLiving" && rows[0].kind == kVisePlugin &&
+                      rows[0].files.size() == 3 && lower(rows[0].files[0].on_path) == lower(own) &&
+                      lower(rows[0].files[1].on_path) == lower(link) && lower(rows[0].files[2].on_path) == lower(phone) &&
+                      rows[0].on && rows[0].running && rows[0].state == "Running" && rows[0].why.empty(),
+                  "3.5.3: ViceLiving's helper plugin and its phone's script are its files: one row");
+            check(rows[0].version == "1.17" && rows[0].needs.empty(),
+                  "3.5.3: its own file's release (1.17) before its phone's script (1.16); it needs no Phone Kit");
+            link_loads = false;
+            rows = find3();
+            check(rows.size() == 1 && rows[0].running &&
+                      rows[0].why.find("ViceLivingLink.asi: rejected host ABI 1.8 (") == 0 &&
+                      mod_words(rows[0], false).find(" VISE's log: ViceLivingLink.asi: rejected host ABI 1.8 (") !=
+                          std::string::npos,
+                  "3.5.3: its helper refused by VISE: its row says so, and why");
+            link_loads = true;
+            write_file(own, "MZ");
+            rows = find3();
+            check(rows.size() == 1 && rows[0].version == "1.16",
+                  "3.5.3: a file the page doesn't know: the version its phone's script says");
+
+            // Off, with the helper loaded as the game has it: all three.
+            HMODULE held = LoadLibraryExW(link.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+            check(held && turn3(false) && gone({&own, &link, &phone}) && there({&own_off, &link_off, &phone_off}) &&
+                      le.off->files.size() == 2,
+                  "3.5.3: ViceLiving turned off: its three files, the helper the game has loaded too");
+            keep_off(*le.off, le.log);
+            check(gone({&own, &link, &phone}) && le.off->files.size() == 2, "3.5.3: nothing back: nothing to do");
+            // It was turned off in the start menu: it runs once the game has
+            // loaded, and puts the two back from its own folder.
+            said.clear();
+            CopyFileW(link_off.c_str(), link.c_str(), FALSE);
+            write_file(phone, phone_text);
+            keep_off(*le.off, le.log);
+            check(gone({&own, &link, &phone}) && there({&own_off, &link_off, &phone_off}) &&
+                      file_text(phone_off) == phone_text && le.off->files.empty() && said.size() == 2 &&
+                      said[0].find("ViceLiving: '") == 0 && said[0].find("ViceLivingLink.asi' was back") != std::string::npos,
+                  "3.5.3: the two it put back are turned off again, the helper's turned-off file still loaded");
+            write_file(phone, phone_text);
+            keep_off(*le.off, le.log);
+            check(there({&phone, &phone_off}), "3.5.3: each once: put back again, it stays");
+            if (held)
+                FreeLibrary(held);
+
+            // That file is there twice, the same: on, then off again.
+            rows = find3();
+            check(rows.size() == 1 && !rows[0].on && rows[0].files.size() == 3, "3.5.3: a file there twice counts once");
+            check(turn3(true) && there({&own, &link, &phone, &phone_off}) && gone({&own_off, &link_off}) &&
+                      le.off->files.empty(),
+                  "3.5.3: ViceLiving turned on again");
+            check(turn3(false) && gone({&own, &link, &phone}) && there({&own_off, &link_off, &phone_off}),
+                  "3.5.3: off again: the same file there already is no obstacle, one of the two goes");
+
+            // Another version put back: never over the one turned off.
+            said.clear();
+            write_file(phone, "-- another version\n");
+            for (int i = 0; i < 4; ++i)
+                keep_off(*le.off, le.log);
+            const bool waits = said.empty() && le.off->files.size() == 2;
+            keep_off(*le.off, le.log);
+            check(waits && said.size() == 1 && said[0].find("can't be turned off again: there is a vice_living_phone.luau "
+                                                            "there already") != std::string::npos &&
+                      le.off->files.size() == 1 && there({&phone}) && file_text(phone_off) == phone_text,
+                  "3.5.3: another version put back: not over the one turned off; five tries, then it stays");
+            DeleteFileW(phone.c_str());
+            // The mod itself put back by hand: its files are left alone.
+            CopyFileW(own_off.c_str(), own.c_str(), FALSE);
+            CopyFileW(link_off.c_str(), link.c_str(), FALSE);
+            keep_off(*le.off, le.log);
+            check(there({&own, &link}) && le.off->files.empty() && said.size() == 1,
+                  "3.5.3: its own file back too: someone put the mod there, and nothing is touched");
+
+            // ViceLiving 1.13, with its helper of then and its Phone Kit apps.
+            for (const std::wstring* f : {&own_off, &link, &link_off, &phone, &phone_off})
+                DeleteFileW(f->c_str());
+            write_file(own, std::string(2373120, 'x'));
+            write_file(link, "MZ link");
+            CreateDirectoryW((apps3 + L"\\living-homes").c_str(), nullptr);
+            write_file(apps3 + L"\\living-homes\\app.json",
+                       "{\"catalog\": \"{mods}/release/plugins/ViceLiving/phone/homes.json\"}");
+            rows = find3();
+            check(rows.size() == 1 && rows[0].files.size() == 3 && rows[0].files[2].folder && rows[0].version == "1.13" &&
+                      rows[0].needs == "Phone Kit",
+                  "3.5.3: ViceLiving 1.13, its helper but no phone of its own: it needs Phone Kit still");
+
+            // A copy of it turned off in the mods folder too: the helper and
+            // the script go with the one that is on.
+            remove_folder(apps3 + L"\\living-homes");
+            write_file(phone, phone_text);
+            write_file(mods3 + L"\\ViceLiving.asi.disabled", "MZ");
+            rows = find3();
+            const auto on_row = std::find_if(rows.begin(), rows.end(), [](const ModRow& m) { return m.on; });
+            check(rows.size() == 2 && on_row != rows.end() && on_row->kind == kVisePlugin && on_row->files.size() == 3 &&
+                      on_row->needs.empty() && rows[1].files.size() == 1 && !rows[1].on && rows[1].kind == kVodkaMod,
+                  "3.5.3: in both folders, off in one: its helper and its script go with the one that is on");
+            DeleteFileW((mods3 + L"\\ViceLiving.asi.disabled").c_str());
+
+            // The helper without its mod.
+            DeleteFileW(own.c_str());
+            DeleteFileW(phone.c_str());
+            rows = find3();
+            check(rows.size() == 1 && rows[0].name == "ViceLivingLink" && rows[0].files.size() == 1,
+                  "3.5.3: the helper without its mod: a row of its own");
+            remove_folder(top);
+        }
         check(!get("Refused").running && get("Refused").why.find("rejected host ABI 1.8") == 0,
               "a plugin VISE refused, and why, from its log");
         const ModRow& street = get("Street Scene");
@@ -1900,6 +2063,20 @@
             uint64_t size = 405504;
             ve.size = [&size](const std::wstring&) { return size; };
             check(find_version(vw, ve) == "0.2.2", "VarIable Weather 0.2.2's file: its release, not the 0.1.1 its log names");
+            size = 413696;
+            check(find_version(vw, ve) == "0.2.3", "3.5.3: VarIable Weather 0.2.3's file");
+            {
+                ModRow vu;
+                vu.name = "ViceUnbound";
+                vu.key = L"viceunbound";
+                vu.kind = kVisePlugin;
+                ModFile uf;
+                uf.on = true;
+                uf.on_path = L"C:\\plugins\\ViceUnbound.asi";
+                vu.files.push_back(uf);
+                size = 141824;
+                check(find_version(vu, ve) == "1.0.1", "3.5.3: ViceUnbound 1.0.1's file");
+            }
             size = 400000;
             check(find_version(vw, ve) == "0.1.1", "a file the page doesn't know: the version its log names");
         }

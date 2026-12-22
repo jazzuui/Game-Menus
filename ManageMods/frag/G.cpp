@@ -592,6 +592,56 @@ bool switch_files(ModRow& m, bool on, Env& env, std::string& error)
     return true;
 }
 
+// After the mod `m` was turned on or off: its files after its own, when it is
+// off, are what keep_off looks after (3.5.3). Not its phone apps' folders.
+void note_off(const ModRow& m, Env& env)
+{
+    if (!env.off || m.files.empty())
+        return;
+    const std::wstring own = lower(m.files[0].on_path);
+    std::lock_guard<std::mutex> lock(env.off->mutex);
+    auto& files = env.off->files;
+    files.erase(std::remove_if(files.begin(), files.end(), [&](const OffFile& f) { return lower(f.own) == own; }),
+                files.end());
+    if (m.on)
+        return;
+    for (std::size_t i = 1; i < m.files.size(); ++i) {
+        if (!m.files[i].folder)
+            files.push_back({m.name, m.files[0].on_path, m.files[i].on_path, m.files[i].off_path});
+    }
+}
+
+// Turns a file off again that is back though the page turned its mod off
+// (3.5.3; the script tick calls it every 2 seconds). A mod turned off runs on
+// until the game restarts, and ViceLiving, once the game has loaded, puts its
+// phone's two files back when they aren't there: turned off in the start menu,
+// it would be half on at the next start. Each file once: a mod that keeps
+// putting one back has it. None when the mod's own file is back too: someone
+// put the mod there.
+void keep_off(OffFiles& off, const std::function<void(const std::string&)>& log)
+{
+    std::lock_guard<std::mutex> lock(off.mutex);
+    for (auto f = off.files.begin(); f != off.files.end();) {
+        if (!path_exists(f->on_path)) {
+            ++f;
+            continue;
+        }
+        if (!path_exists(f->own)) {
+            std::string why;
+            if (move_path(f->on_path, f->off_path, &why)) {
+                log(f->mod + ": '" + utf8(f->on_path) + "' was back after the mod was turned off: turned off again");
+            } else if (++f->tries < 5) {
+                ++f;   // held for a moment, maybe (VISE reads a script as it comes)
+                continue;
+            } else {
+                log(f->mod + ": '" + utf8(f->on_path) + "' is back after the mod was turned off, and can't be turned "
+                             "off again: " + why);
+            }
+        }
+        f = off.files.erase(f);
+    }
+}
+
 // Whether the page has anything not saved.
 bool any_changes(const Page& page)
 {
@@ -672,6 +722,7 @@ bool commit(Page& page, Env& env)
                 if (env.turned && !m.files.empty() && !listed(*env.turned, lower(m.files[0].on_path)))
                     env.turned->push_back(lower(m.files[0].on_path));
                 m.turned = true;
+                note_off(m, env);
                 env.log(m.name + (m.on ? ": turned on" : ": turned off") +
                         (m.kind == kViseScript ? " (VISE takes it when the game goes on)" : " (from the next start)"));
             } else {

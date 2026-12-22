@@ -101,6 +101,8 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
         env.backups = root + L"\\" + kOwnFolder + L"\\backups";
     env.backed_up = p ? p->backed_up : g_start_backed_up;
     env.turned = p ? p->turned : g_start_turned;
+    if (p)
+        env.off = p->off;   // 3.5.3: the script tick looks after them once the game has loaded
     // No scripts run before the game has loaded: Street Scene's settings are
     // saved to its file only, and its race script reads them as it starts.
     env.emit = [](const std::string&, const std::string&) {};

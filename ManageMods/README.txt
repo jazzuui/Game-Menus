@@ -1,4 +1,4 @@
-Manage Mods 3.5.2 - every installed mod in the pause menu, and Save & Quit
+Manage Mods 3.5.3 - every installed mod in the pause menu, and Save & Quit
 ==========================================================================
 
 What it does
@@ -39,7 +39,8 @@ The page looks for the mods each time it opens:
   - VODKA's mods: the .dll and .asi files in the mods folder
     (%LOCALAPPDATA%\larp\mods, or LARP_MODS_DIR) and in the mods folder
     beside vodka.exe;
-  - VISE's plugins: <VODKA>\target\release\plugins\*.asi (not VISE's own);
+  - VISE's plugins: <VODKA>\target\release\plugins\*.asi (not VISE's own;
+    ViceLiving's helper, ViceLivingLink.asi, is part of ViceLiving);
   - VISE's scripts: <VODKA>\target\release\scripts\*.luau (a script named
     after another, like street_scene_settings, is part of that one);
   - the ones turned off, as below.
@@ -57,21 +58,27 @@ on puts them back:
   - a mod's phone apps (Phone Kit apps whose app.json names the mod's
     folder, in mods\ or plugins\, like ViceLiving's living-* apps) move
     into scripts\phone_kit\apps\.disabled\ with it.
+All of a mod's files go together: ViceLiving's are its plugin, its helper
+plugin and its phone's script.
 A mod turned off still runs until the game restarts, and one turned on
 starts when the game restarts; the page says so. VISE's scripts are the
-exception: a script turned on starts once saved, when the game goes on. If a
-mod needs another one (ViceLiving needs Phone Kit), the page warns when that
-one is off.
+exception: a script turned on starts once saved, when the game goes on. A
+mod turned off that puts one of its files back while it still runs has it
+turned off again. (ViceLiving does that once the game has loaded, and may say
+on the screen that its phone apps were set up just now: it is off from the
+next start all the same.) If a mod needs another one (ViceLiving before 1.16
+needs Phone Kit), the page warns when that one is off.
 
 Versions and pages
 ------------------
 The version beside a mod's name is, in this order: the version= of its
-modsettings.ini; the version in its file (Windows' file version); a script's
-VERSION = "x"; a version written right after the mod's name in its file; the
-version its own log names (for a mod that updates itself, the release it last
-downloaded into its place, or the one its last update check found); or the
-version of a release the file is known to match. A mod with none of these shows no version. The GitHub page is the
-link= of its modsettings.ini, or the page Manage Mods knows for that mod.
+modsettings.ini; the version in its file (Windows' file version); the
+version of a release its file is known to match; a script's VERSION = "x"; a
+version written right after the mod's name in its file; or the version its
+own log names (for a mod that updates itself, the release it last downloaded
+into its place, or the one its last update check found). A mod with none of
+these shows no version. The GitHub page is the link= of its modsettings.ini,
+or the page Manage Mods knows for that mod.
 Y (F on the keyboard) or a click on the page opens it in your browser.
 
 Using the page
@@ -343,8 +350,9 @@ Files
   this folder\restart.log         what the last Save & Restarts did
   this folder\src\                its source: manage_mods.cpp and build.cmd
   this folder\src\test\           a stand-in VISE that checks when the rows
-                                  are added, Street Scene's events, and
-                                  Save & Quit with a stand-in game:
+                                  are added, Street Scene's events, Save &
+                                  Quit with a stand-in game, and a mod
+                                  turned off in the start menu:
                                   build_row_test.cmd builds row_timing.exe;
                                   give it ManageMods.asi
 
@@ -368,6 +376,21 @@ README is in: ManageMods in the mods folder. That is
 (it hands the game that mods folder), and %LOCALAPPDATA%\larp\mods\ManageMods
 when the game starts without one. VISE loads plugins only from plugins\, so
 the spare copy here does nothing until it is copied there.
+
+Changes in 3.5.3
+----------------
+  - ViceLiving is one row: its helper plugin, ViceLivingLink.asi, had a row
+    of its own. One switch turns all of ViceLiving's files on or off.
+  - ViceLiving 1.16 and later has a phone of its own, so the page no longer
+    says it needs Phone Kit.
+  - The versions of ViceLiving 1.17, ViceUnbound 1.0.1 and VarIable Weather
+    0.2.3. The release a mod's file is known to match now counts before what
+    the mod's script says (the script of ViceLiving 1.17 says 1.16).
+  - ViceLiving turned off in the start menu, and the game started without a
+    restart, put its phone's two files back as the game loaded, and would
+    have been half on the next time. Those are turned off again now.
+  - A file that is there twice, the same one turned on and turned off, no
+    longer keeps its mod from being turned off.
 
 Changes in 3.5.2
 ----------------

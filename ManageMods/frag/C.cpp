@@ -148,6 +148,22 @@ struct Page {
     bool hints = true;
 };
 
+// A file of a mod the page turned off while the game runs (3.5.3). The mod
+// runs on until the game restarts, and may put the file back (keep_off).
+struct OffFile {
+    std::string mod;               // the mod's name
+    std::wstring own;              // the mod's own file, where it is with the mod on
+    std::wstring on_path;          // this file, where it is with the mod on ...
+    std::wstring off_path;         // ... and with it off
+    int tries = 0;                 // times it was back and couldn't be turned off again
+};
+
+// Those files: the page adds them, the script tick looks after them.
+struct OffFiles {
+    std::mutex mutex;
+    std::vector<OffFile> files;
+};
+
 // What the page works with: the keyboard's layouts, VODKA's controls, files.
 struct Env {
     std::vector<HKL> layouts;
@@ -174,6 +190,8 @@ struct Env {
     // The mods the page turned on or off while the game runs: their own
     // files, where they are with the mod on (lower case).
     std::shared_ptr<std::vector<std::wstring>> turned = std::make_shared<std::vector<std::wstring>>();
+    // The other files of the mods it turned off (3.5.3), for keep_off.
+    std::shared_ptr<OffFiles> off = std::make_shared<OffFiles>();
     // VISE's events: one sent to the scripts (name, JSON payload; they get it
     // once the game goes on), and Street Scene's rep and next tier as its race
     // script last sent them (empty: not yet).

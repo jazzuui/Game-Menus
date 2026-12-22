@@ -53,7 +53,11 @@
 // after its name (Achievements.dll.disabled), a VISE plugin or script goes
 // into the ".disabled" folder of its folder (plugins\.disabled\X.asi), the
 // Phone Kit apps of a mod into Phone Kit's apps\.disabled. Turning it on moves
-// them back. A file renamed ".off" counts as turned off too.
+// them back. A file renamed ".off" counts as turned off too. A mod's helper
+// plugin goes with it (3.5.3: ViceLiving's ViceLivingLink.asi). A mod turned
+// off runs on until the game restarts: when it puts one of its files back
+// meanwhile (ViceLiving does, once the game has loaded, after the start menu's
+// page turned it off), the script tick turns that file off again.
 //
 // Save & Restart: once saved, rundll32 runs this plugin's RestartGameW, which
 // waits (a minute at most) for the game to end and starts it again as it was
@@ -86,9 +90,9 @@
 // mods folder beside vodka.exe), VISE's plugins (plugins\*.asi, not VISE's
 // own) and VISE's scripts (scripts\*.luau), and the ones turned off. Whether
 // the game has each loaded, and why VISE refused one (its log). A mod's
-// version: its modsettings.ini, its file's version resource, its script's
-// VERSION, the version written after its name in its file or its log, or the
-// size of a release this page knows. A mod's settings: the keys its
+// version: its modsettings.ini, its file's version resource, the size of a
+// release this page knows, its script's VERSION, or the version written after
+// its name in its file or its log. A mod's settings: the keys its
 // modsettings.ini lists (a folder of the mods folder named after it:
 // modsettings.hpp), and every setting of its settings file, found by its name
 // beside it, in a folder of its name, or in the larp folder. The notes above
@@ -167,7 +171,7 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.5.2";
+constexpr const char* kVersion = "3.5.3";
 constexpr char kRowLabel[] = "Manage Mods";
 constexpr char kTitle[] = "MANAGE MODS";
 constexpr wchar_t kOwnFolder[] = L"ManageMods";   // under the mods folder: backups, the restart's log
@@ -366,12 +370,47 @@ uint64_t file_size(const std::wstring& path)
     return (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
 }
 
+// Whether two files hold the same bytes; false for a folder or an empty file.
+bool same_file(const std::wstring& a, const std::wstring& b)
+{
+    const uint64_t size = file_size(a);
+    if (size == 0 || size != file_size(b))
+        return false;
+    const auto open = [](const std::wstring& path) {
+        return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    };
+    const HANDLE x = open(a), y = open(b);
+    bool same = x != INVALID_HANDLE_VALUE && y != INVALID_HANDLE_VALUE;
+    std::string p(65536, '\0'), q(65536, '\0');
+    for (uint64_t left = size; same && left > 0;) {
+        const DWORD want = static_cast<DWORD>(std::min<uint64_t>(left, p.size()));
+        DWORD got_x = 0, got_y = 0;
+        same = ReadFile(x, p.data(), want, &got_x, nullptr) && ReadFile(y, q.data(), want, &got_y, nullptr) &&
+               got_x == want && got_y == want && std::memcmp(p.data(), q.data(), want) == 0;
+        left -= want;
+    }
+    for (const HANDLE file : {x, y}) {
+        if (file != INVALID_HANDLE_VALUE)
+            CloseHandle(file);
+    }
+    return same;
+}
+
 // Moves a file or a folder, making the folder it goes to. On one drive it is
 // a rename, so a mod the game has loaded moves too. Never over another one:
-// false, and `error` says why.
+// false, and `error` says why. The same file there already, byte for byte, is
+// not another one (3.5.3: a mod can put a file of its back, as ViceLiving
+// does): one of the two goes.
 bool move_path(const std::wstring& from, const std::wstring& to, std::string* error)
 {
     if (path_exists(to)) {
+        // This one takes the other's place. When the game has the other one
+        // loaded it can't be replaced: this one goes then.
+        if (same_file(from, to) &&
+            (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ||
+             DeleteFileW(from.c_str())))
+            return true;
         if (error)
             *error = "there is a " + utf8(leaf(to)) + " there already";
         return false;
@@ -674,6 +713,22 @@ struct Page {
     bool hints = true;
 };
 
+// A file of a mod the page turned off while the game runs (3.5.3). The mod
+// runs on until the game restarts, and may put the file back (keep_off).
+struct OffFile {
+    std::string mod;               // the mod's name
+    std::wstring own;              // the mod's own file, where it is with the mod on
+    std::wstring on_path;          // this file, where it is with the mod on ...
+    std::wstring off_path;         // ... and with it off
+    int tries = 0;                 // times it was back and couldn't be turned off again
+};
+
+// Those files: the page adds them, the script tick looks after them.
+struct OffFiles {
+    std::mutex mutex;
+    std::vector<OffFile> files;
+};
+
 // What the page works with: the keyboard's layouts, VODKA's controls, files.
 struct Env {
     std::vector<HKL> layouts;
@@ -700,6 +755,8 @@ struct Env {
     // The mods the page turned on or off while the game runs: their own
     // files, where they are with the mod on (lower case).
     std::shared_ptr<std::vector<std::wstring>> turned = std::make_shared<std::vector<std::wstring>>();
+    // The other files of the mods it turned off (3.5.3), for keep_off.
+    std::shared_ptr<OffFiles> off = std::make_shared<OffFiles>();
     // VISE's events: one sent to the scripts (name, JSON payload; they get it
     // once the game goes on), and Street Scene's rep and next tier as its race
     // script last sent them (empty: not yet).
@@ -2345,7 +2402,9 @@ void load_settings(ModRow& m, const Env& env)
 // (the .dll and .asi files in the mods folder and in the mods folder beside
 // vodka.exe; one file of a name), VISE's plugins (plugins\*.asi, not VISE's
 // own nor this one) and VISE's scripts (scripts\*.luau; a script whose name
-// starts with a mod's is that mod's, as phone_kit_runtime is Phone Kit's).
+// starts with a mod's is that mod's, as phone_kit_runtime is Phone Kit's). A
+// plugin that is a mod's helper (kParts: ViceLivingLink.asi is ViceLiving's)
+// is that mod's too (3.5.3).
 // Turned off: X.dll.disabled (or .off) beside them, or plugins\.disabled\X.asi
 // and scripts\.disabled\X.luau. A mod's Phone Kit apps (scripts\phone_kit\
 // apps: an app whose app.json names a file in the mod's folder, mods\<name>\
@@ -2390,6 +2449,9 @@ struct Known {
     const char* note;
     const char* link;
     const char* needs;
+    // match_name of a file of the mod's own with which it doesn't need that
+    // one (3.5.3).
+    const wchar_t* needless = nullptr;
 };
 
 const Known kKnown[] = {
@@ -2414,7 +2476,7 @@ const Known kKnown[] = {
     {L"viradio", "vi_radio", "A radio station of its own, playing Spotify or your own music.", nullptr,
      "github.com/c4k3ss/GTA-VI-Spotify-Radio", nullptr},
     {L"viceliving", "ViceLiving", "Homes, businesses, cars and furniture to buy through its apps on the phone.",
-     nullptr, "github.com/pictoe/vice-living", "Phone Kit"},
+     nullptr, "github.com/pictoe/vice-living", "Phone Kit", L"vicelivingphone"},   // 1.16 on: a phone of its own
     {L"viceunbound", "ViceUnbound", "No altitude limit and no map limit.", nullptr,
      "github.com/paulohenriquekavasouza/viceunbound", nullptr},
 };
@@ -2424,6 +2486,28 @@ const Known* known(const std::wstring& key)
     for (const Known& k : kKnown) {
         if (key == k.key)
             return &k;
+    }
+    return nullptr;
+}
+
+// Plugins that are part of another mod: a helper the mod puts beside its own
+// plugin (3.5.3). Its files too: one row, one switch for them all.
+struct KnownPart {
+    const wchar_t* key;     // match_name of the helper's file's name
+    const wchar_t* owner;   // the mod's key
+};
+
+const KnownPart kParts[] = {
+    // Its side of VISE's events (1.13 on), and its phone's program (1.16 on).
+    {L"vicelivinglink", L"viceliving"},
+};
+
+// The key of the mod the plugin `key` is a helper of; nullptr: a mod of its own.
+const wchar_t* part_of(const std::wstring& key)
+{
+    for (const KnownPart& p : kParts) {
+        if (key == p.key)
+            return p.owner;
     }
     return nullptr;
 }
@@ -2439,11 +2523,13 @@ struct KnownRelease {
 const KnownRelease kReleases[] = {
     {L"achievements", 2665472, "3.2.0"},   {L"streetscene", 170816, "1.3.0"},
     {L"variableweather", 360960, "0.1.1"}, {L"variableweather", 405504, "0.2.2"},
-    {L"viceliving", 1227776, "1.9.2"},     {L"viceliving", 2373120, "1.13"},
-    {L"viceunbound", 138240, "1.0.0"},     {L"vipresence", 189952, "1.0.0"},
-    {L"vipresence", 188416, "1.1.0"},      {L"vipresence", 189440, "1.2.0"},
-    {L"vipresence", 218112, "1.3.0"},      {L"vipresence", 244224, "1.4.0"},
-    {L"viradio", 1083904, "0.3.2"},        {L"viradio", 1144320, "0.3.3"},
+    {L"variableweather", 413696, "0.2.3"}, {L"viceliving", 1227776, "1.9.2"},
+    {L"viceliving", 2373120, "1.13"},      {L"viceliving", 2729472, "1.17"},
+    {L"viceunbound", 138240, "1.0.0"},     {L"viceunbound", 141824, "1.0.1"},
+    {L"vipresence", 189952, "1.0.0"},      {L"vipresence", 188416, "1.1.0"},
+    {L"vipresence", 189440, "1.2.0"},      {L"vipresence", 218112, "1.3.0"},
+    {L"vipresence", 244224, "1.4.0"},      {L"viradio", 1083904, "0.3.2"},
+    {L"viradio", 1144320, "0.3.3"},
 };
 
 // A file's name without its folder or its last extension.
@@ -2711,11 +2797,12 @@ std::string update_check_version(const std::string& log)
 }
 
 // The mod's version, as far as the page can tell: its own file's version
-// resource, its scripts' VERSION, a version after its name in its file, a
-// release of it the page knows by its file's size, a version in its log.
+// resource, a release of it the page knows by its file's size, its scripts'
+// VERSION, a version after its name in its file, a version in its log.
 // Empty: none of these say. (modsettings.ini's version comes over this one.)
-// A known release comes before the log: a mod may name an older version in
-// its log than its release has (VarIable Weather 0.2.2 logs 0.1.1).
+// A known release comes before what the mod says elsewhere, which can be
+// older: VarIable Weather 0.2.2 logs 0.1.1, and the script of ViceLiving
+// 1.17's phone says 1.16 (3.5.3).
 std::string find_version(const ModRow& m, const Env& env)
 {
     if (m.files.empty())
@@ -2725,6 +2812,13 @@ std::string find_version(const ModRow& m, const Env& env)
     if (m.kind != kViseScript && env.version) {
         if (std::string v = env.version(path); !v.empty())
             return v;
+    }
+    if (env.size) {
+        const uint64_t size = env.size(path);
+        for (const KnownRelease& r : kReleases) {
+            if (m.key == r.key && size == r.size)
+                return r.version;
+        }
     }
     for (const ModFile& f : m.files) {
         if (f.folder || lower(f.on_path).find(L".luau") == std::wstring::npos || !env.head)
@@ -2739,13 +2833,6 @@ std::string find_version(const ModRow& m, const Env& env)
     if (m.kind != kViseScript && env.head) {
         if (std::string v = version_after(env.head(path, 8u << 20), names, 12, false, false, 2); !v.empty())
             return v;
-    }
-    if (env.size) {
-        const uint64_t size = env.size(path);
-        for (const KnownRelease& r : kReleases) {
-            if (m.key == r.key && size == r.size)
-                return r.version;
-        }
     }
     if (env.tail) {
         // Its log, beside it with the mod on: the last version it wrote.
@@ -3022,9 +3109,34 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         m.file = settings_file(f.file.on_path, at, env);
         return m;
     };
+    std::vector<Found> parts;   // plugins that are a mod's helpers
     for (const Found& f : found) {
-        if (f.kind != kViseScript)
+        if (f.kind == kVisePlugin && part_of(match_name(stem_of(f.name))))
+            parts.push_back(f);
+        else if (f.kind != kViseScript)
             mods.push_back(make(f));
+    }
+    // The mod another file is part of. One turned on before one turned off: a
+    // mod can be in two folders, turned off in one (ViceLiving's installer
+    // leaves it so).
+    const auto owner_of = [&](const std::function<bool(const ModRow&)>& its) {
+        const auto on = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) { return m.on && its(m); });
+        return on != mods.end() ? on : std::find_if(mods.begin(), mods.end(), its);
+    };
+    // A helper plugin is its mod's; without that mod it is one of its own.
+    for (const Found& f : parts) {
+        const std::wstring key = part_of(match_name(stem_of(f.name)));
+        const auto owner = owner_of([&](const ModRow& m) { return m.key == key; });
+        if (owner == mods.end()) {
+            mods.push_back(make(f));
+            continue;
+        }
+        owner->files.push_back(f.file);
+        // VISE didn't load the helper of a mod that runs: the mod says why.
+        if (owner->running && owner->on && f.file.on && owner->why.empty() && env.loaded && !env.loaded(f.file.on_path)) {
+            if (const std::string why = plugin_reason(at.vise_log, f.name); !why.empty())
+                owner->why = utf8(f.name) + ": " + why;
+        }
     }
     // Scripts, shortest names first: street_scene_settings joins street_scene.
     std::vector<Found> scripts;
@@ -3036,12 +3148,19 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
                      [](const Found& a, const Found& b) { return stem_of(a.name).size() < stem_of(b.name).size(); });
     for (const Found& f : scripts) {
         const std::wstring key = match_name(stem_of(f.name));
-        auto owner = std::find_if(mods.begin(), mods.end(),
-                                  [&](const ModRow& m) { return m.key.size() >= 4 && starts_with(key, m.key); });
+        const auto owner = owner_of([&](const ModRow& m) { return m.key.size() >= 4 && starts_with(key, m.key); });
         if (owner != mods.end())
             owner->files.push_back(f.file);
         else
             mods.push_back(make(f));
+    }
+    // A mod that has with it what it needed another one for (3.5.3).
+    for (ModRow& m : mods) {
+        const Known* k = known(m.key);
+        if (k && k->needless && std::any_of(m.files.begin(), m.files.end(), [&](const ModFile& f) {
+                return match_name(stem_of(f.on_path)) == k->needless;
+            }))
+            m.needs.clear();
     }
     // A mod's Phone Kit apps.
     for (ModRow& m : mods) {
@@ -3723,6 +3842,56 @@ bool switch_files(ModRow& m, bool on, Env& env, std::string& error)
     return true;
 }
 
+// After the mod `m` was turned on or off: its files after its own, when it is
+// off, are what keep_off looks after (3.5.3). Not its phone apps' folders.
+void note_off(const ModRow& m, Env& env)
+{
+    if (!env.off || m.files.empty())
+        return;
+    const std::wstring own = lower(m.files[0].on_path);
+    std::lock_guard<std::mutex> lock(env.off->mutex);
+    auto& files = env.off->files;
+    files.erase(std::remove_if(files.begin(), files.end(), [&](const OffFile& f) { return lower(f.own) == own; }),
+                files.end());
+    if (m.on)
+        return;
+    for (std::size_t i = 1; i < m.files.size(); ++i) {
+        if (!m.files[i].folder)
+            files.push_back({m.name, m.files[0].on_path, m.files[i].on_path, m.files[i].off_path});
+    }
+}
+
+// Turns a file off again that is back though the page turned its mod off
+// (3.5.3; the script tick calls it every 2 seconds). A mod turned off runs on
+// until the game restarts, and ViceLiving, once the game has loaded, puts its
+// phone's two files back when they aren't there: turned off in the start menu,
+// it would be half on at the next start. Each file once: a mod that keeps
+// putting one back has it. None when the mod's own file is back too: someone
+// put the mod there.
+void keep_off(OffFiles& off, const std::function<void(const std::string&)>& log)
+{
+    std::lock_guard<std::mutex> lock(off.mutex);
+    for (auto f = off.files.begin(); f != off.files.end();) {
+        if (!path_exists(f->on_path)) {
+            ++f;
+            continue;
+        }
+        if (!path_exists(f->own)) {
+            std::string why;
+            if (move_path(f->on_path, f->off_path, &why)) {
+                log(f->mod + ": '" + utf8(f->on_path) + "' was back after the mod was turned off: turned off again");
+            } else if (++f->tries < 5) {
+                ++f;   // held for a moment, maybe (VISE reads a script as it comes)
+                continue;
+            } else {
+                log(f->mod + ": '" + utf8(f->on_path) + "' is back after the mod was turned off, and can't be turned "
+                             "off again: " + why);
+            }
+        }
+        f = off.files.erase(f);
+    }
+}
+
 // Whether the page has anything not saved.
 bool any_changes(const Page& page)
 {
@@ -3803,6 +3972,7 @@ bool commit(Page& page, Env& env)
                 if (env.turned && !m.files.empty() && !listed(*env.turned, lower(m.files[0].on_path)))
                     env.turned->push_back(lower(m.files[0].on_path));
                 m.turned = true;
+                note_off(m, env);
                 env.log(m.name + (m.on ? ": turned on" : ": turned off") +
                         (m.kind == kViseScript ? " (VISE takes it when the game goes on)" : " (from the next start)"));
             } else {
@@ -11323,6 +11493,10 @@ struct Plugin {
     std::shared_ptr<std::vector<std::wstring>> backed_up = std::make_shared<std::vector<std::wstring>>();
     // The mods the page turned on or off this run (Env::turned), over every opening.
     std::shared_ptr<std::vector<std::wstring>> turned = std::make_shared<std::vector<std::wstring>>();
+    // The other files of the mods it turned off (Env::off), over every
+    // opening, and when the script tick next looks whether one is back.
+    std::shared_ptr<OffFiles> off = std::make_shared<OffFiles>();
+    double off_check = 0.0;
     UiBridge bridge;
     bool have_bridge = false;
 
@@ -12896,6 +13070,7 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
         env.backups = p->root + L"\\" + kOwnFolder + L"\\backups";
     env.backed_up = p->backed_up;
     env.turned = p->turned;
+    env.off = p->off;
     env.emit = [p](const std::string& name, const std::string& json) { emit_event(*p, name, json); };
     env.street_rep = [p] {
         std::lock_guard<std::mutex> lock(p->street_mutex);
@@ -13482,6 +13657,10 @@ void VISE_CALL on_tick(void* user, double dt)
     if (g_plugin != p)
         return;   // a tick a moment past shutdown calls no native
     race_tile(*p);
+    if (const double now = seconds(); now >= p->off_check) {
+        p->off_check = now + 2.0;
+        keep_off(*p->off, [](const std::string& text) { write_log(VISE_LOG_INFO, text); });
+    }
     vise_native_ctx_v1 call{};
     call.size = sizeof call;
     if (p->host->invoke_native(p->host->ctx, kGetFrameCount, &call) != VISE_OK || call.return_count < 1) {
@@ -13824,6 +14003,8 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
         env.backups = root + L"\\" + kOwnFolder + L"\\backups";
     env.backed_up = p ? p->backed_up : g_start_backed_up;
     env.turned = p ? p->turned : g_start_turned;
+    if (p)
+        env.off = p->off;   // 3.5.3: the script tick looks after them once the game has loaded
     // No scripts run before the game has loaded: Street Scene's settings are
     // saved to its file only, and its race script reads them as it starts.
     env.emit = [](const std::string&, const std::string&) {};
@@ -15140,6 +15321,169 @@ int wmain(int argc, wchar_t** argv)
                       has(on2, apps2 + L"\\estate-cars") && !has(on2, apps2 + L"\\stranger"),
                   "a VISE plugin's Phone Kit apps: by its folder in plugins\\ (VISE 0.9.1) as well as in mods\\, "
                   "either slash; not an app of a longer name's folder");
+            remove_folder(top);
+        }
+        // 3.5.3: ViceLiving 1.17: its helper plugin and its phone's script are
+        // its files, with one switch for the three; its phone is its own (no
+        // Phone Kit needed). What it puts back while it runs on after it was
+        // turned off is turned off again.
+        {
+            const std::wstring top = root + L"_viceliving", run3 = top + L"\\runner";
+            const std::wstring mods3 = run3 + L"\\mods", plugins3 = run3 + L"\\plugins", scripts3 = run3 + L"\\scripts";
+            const std::wstring apps3 = scripts3 + L"\\phone_kit\\apps";
+            const std::wstring own = plugins3 + L"\\ViceLiving.asi", link = plugins3 + L"\\ViceLivingLink.asi";
+            const std::wstring phone = scripts3 + L"\\vice_living_phone.luau";
+            const std::wstring own_off = plugins3 + L"\\.disabled\\ViceLiving.asi";
+            const std::wstring link_off = plugins3 + L"\\.disabled\\ViceLivingLink.asi";
+            const std::wstring phone_off = scripts3 + L"\\.disabled\\vice_living_phone.luau";
+            const std::string phone_text = "-- Vice Living's phone\nlocal VERSION = \"1.16\"\n";
+            const auto there = [](std::initializer_list<const std::wstring*> paths) {
+                return std::all_of(paths.begin(), paths.end(), [](const std::wstring* p) { return path_exists(*p); });
+            };
+            const auto gone = [](std::initializer_list<const std::wstring*> paths) {
+                return std::none_of(paths.begin(), paths.end(), [](const std::wstring* p) { return path_exists(*p); });
+            };
+            remove_folder(top);
+            for (const std::wstring& f : {top, run3, mods3, plugins3, scripts3, scripts3 + L"\\phone_kit", apps3})
+                CreateDirectoryW(f.c_str(), nullptr);
+            write_file(own, std::string(2729472, 'x'));   // 1.17's size
+            // The helper: a real .dll, to have it loaded as the game has it.
+            wchar_t system[MAX_PATH] = {};
+            GetSystemDirectoryW(system, MAX_PATH);
+            const bool have_link = CopyFileW((std::wstring(system) + L"\\version.dll").c_str(), link.c_str(), FALSE) != 0;
+            write_file(phone, phone_text);
+            Places at3;
+            at3.user_mods = mods3;
+            at3.runner_mods = mods3;
+            at3.plugins = plugins3;
+            at3.scripts = scripts3;
+            at3.self = L"ManageMods.asi";
+            at3.vise_own = vise_own_plugins(std::nullopt);
+            at3.vise_log = "[ERROR] plugin 'ViceLivingLink.asi' rejected host ABI 1.8 (plugin declared ABI 1.9; "
+                           "vise_plugin_init returned abi_mismatch)\n";
+            bool link_loads = true;
+            Env le = env;
+            le.turned = std::make_shared<std::vector<std::wstring>>();
+            le.off = std::make_shared<OffFiles>();
+            le.loaded = [&link_loads](const std::wstring& path) {
+                const std::wstring name = lower(leaf(path));
+                return name == L"viceliving.asi" || name == L"vise-luau.asi" || (link_loads && name == L"vicelivinglink.asi");
+            };
+            std::vector<std::string> said;
+            le.log = [&said](const std::string& text) { said.push_back(text); };
+            const auto find3 = [&] { return find_mods(at3, le); };
+            const auto turn3 = [&](bool on) {   // its switch, then Ok
+                Page p;
+                p.mods = find3();
+                if (p.mods.empty())
+                    return false;
+                set_on(p, 0, on);
+                return commit(p, le) && !any_changes(p) && p.mods[0].on == on;
+            };
+
+            std::vector<ModRow> rows = find3();
+            check(have_link && rows.size() == 1 && rows[0].name == "ViceLiving" && rows[0].kind == kVisePlugin &&
+                      rows[0].files.size() == 3 && lower(rows[0].files[0].on_path) == lower(own) &&
+                      lower(rows[0].files[1].on_path) == lower(link) && lower(rows[0].files[2].on_path) == lower(phone) &&
+                      rows[0].on && rows[0].running && rows[0].state == "Running" && rows[0].why.empty(),
+                  "3.5.3: ViceLiving's helper plugin and its phone's script are its files: one row");
+            check(rows[0].version == "1.17" && rows[0].needs.empty(),
+                  "3.5.3: its own file's release (1.17) before its phone's script (1.16); it needs no Phone Kit");
+            link_loads = false;
+            rows = find3();
+            check(rows.size() == 1 && rows[0].running &&
+                      rows[0].why.find("ViceLivingLink.asi: rejected host ABI 1.8 (") == 0 &&
+                      mod_words(rows[0], false).find(" VISE's log: ViceLivingLink.asi: rejected host ABI 1.8 (") !=
+                          std::string::npos,
+                  "3.5.3: its helper refused by VISE: its row says so, and why");
+            link_loads = true;
+            write_file(own, "MZ");
+            rows = find3();
+            check(rows.size() == 1 && rows[0].version == "1.16",
+                  "3.5.3: a file the page doesn't know: the version its phone's script says");
+
+            // Off, with the helper loaded as the game has it: all three.
+            HMODULE held = LoadLibraryExW(link.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+            check(held && turn3(false) && gone({&own, &link, &phone}) && there({&own_off, &link_off, &phone_off}) &&
+                      le.off->files.size() == 2,
+                  "3.5.3: ViceLiving turned off: its three files, the helper the game has loaded too");
+            keep_off(*le.off, le.log);
+            check(gone({&own, &link, &phone}) && le.off->files.size() == 2, "3.5.3: nothing back: nothing to do");
+            // It was turned off in the start menu: it runs once the game has
+            // loaded, and puts the two back from its own folder.
+            said.clear();
+            CopyFileW(link_off.c_str(), link.c_str(), FALSE);
+            write_file(phone, phone_text);
+            keep_off(*le.off, le.log);
+            check(gone({&own, &link, &phone}) && there({&own_off, &link_off, &phone_off}) &&
+                      file_text(phone_off) == phone_text && le.off->files.empty() && said.size() == 2 &&
+                      said[0].find("ViceLiving: '") == 0 && said[0].find("ViceLivingLink.asi' was back") != std::string::npos,
+                  "3.5.3: the two it put back are turned off again, the helper's turned-off file still loaded");
+            write_file(phone, phone_text);
+            keep_off(*le.off, le.log);
+            check(there({&phone, &phone_off}), "3.5.3: each once: put back again, it stays");
+            if (held)
+                FreeLibrary(held);
+
+            // That file is there twice, the same: on, then off again.
+            rows = find3();
+            check(rows.size() == 1 && !rows[0].on && rows[0].files.size() == 3, "3.5.3: a file there twice counts once");
+            check(turn3(true) && there({&own, &link, &phone, &phone_off}) && gone({&own_off, &link_off}) &&
+                      le.off->files.empty(),
+                  "3.5.3: ViceLiving turned on again");
+            check(turn3(false) && gone({&own, &link, &phone}) && there({&own_off, &link_off, &phone_off}),
+                  "3.5.3: off again: the same file there already is no obstacle, one of the two goes");
+
+            // Another version put back: never over the one turned off.
+            said.clear();
+            write_file(phone, "-- another version\n");
+            for (int i = 0; i < 4; ++i)
+                keep_off(*le.off, le.log);
+            const bool waits = said.empty() && le.off->files.size() == 2;
+            keep_off(*le.off, le.log);
+            check(waits && said.size() == 1 && said[0].find("can't be turned off again: there is a vice_living_phone.luau "
+                                                            "there already") != std::string::npos &&
+                      le.off->files.size() == 1 && there({&phone}) && file_text(phone_off) == phone_text,
+                  "3.5.3: another version put back: not over the one turned off; five tries, then it stays");
+            DeleteFileW(phone.c_str());
+            // The mod itself put back by hand: its files are left alone.
+            CopyFileW(own_off.c_str(), own.c_str(), FALSE);
+            CopyFileW(link_off.c_str(), link.c_str(), FALSE);
+            keep_off(*le.off, le.log);
+            check(there({&own, &link}) && le.off->files.empty() && said.size() == 1,
+                  "3.5.3: its own file back too: someone put the mod there, and nothing is touched");
+
+            // ViceLiving 1.13, with its helper of then and its Phone Kit apps.
+            for (const std::wstring* f : {&own_off, &link, &link_off, &phone, &phone_off})
+                DeleteFileW(f->c_str());
+            write_file(own, std::string(2373120, 'x'));
+            write_file(link, "MZ link");
+            CreateDirectoryW((apps3 + L"\\living-homes").c_str(), nullptr);
+            write_file(apps3 + L"\\living-homes\\app.json",
+                       "{\"catalog\": \"{mods}/release/plugins/ViceLiving/phone/homes.json\"}");
+            rows = find3();
+            check(rows.size() == 1 && rows[0].files.size() == 3 && rows[0].files[2].folder && rows[0].version == "1.13" &&
+                      rows[0].needs == "Phone Kit",
+                  "3.5.3: ViceLiving 1.13, its helper but no phone of its own: it needs Phone Kit still");
+
+            // A copy of it turned off in the mods folder too: the helper and
+            // the script go with the one that is on.
+            remove_folder(apps3 + L"\\living-homes");
+            write_file(phone, phone_text);
+            write_file(mods3 + L"\\ViceLiving.asi.disabled", "MZ");
+            rows = find3();
+            const auto on_row = std::find_if(rows.begin(), rows.end(), [](const ModRow& m) { return m.on; });
+            check(rows.size() == 2 && on_row != rows.end() && on_row->kind == kVisePlugin && on_row->files.size() == 3 &&
+                      on_row->needs.empty() && rows[1].files.size() == 1 && !rows[1].on && rows[1].kind == kVodkaMod,
+                  "3.5.3: in both folders, off in one: its helper and its script go with the one that is on");
+            DeleteFileW((mods3 + L"\\ViceLiving.asi.disabled").c_str());
+
+            // The helper without its mod.
+            DeleteFileW(own.c_str());
+            DeleteFileW(phone.c_str());
+            rows = find3();
+            check(rows.size() == 1 && rows[0].name == "ViceLivingLink" && rows[0].files.size() == 1,
+                  "3.5.3: the helper without its mod: a row of its own");
             remove_folder(top);
         }
         check(!get("Refused").running && get("Refused").why.find("rejected host ABI 1.8") == 0,
@@ -16810,6 +17154,20 @@ int wmain(int argc, wchar_t** argv)
             uint64_t size = 405504;
             ve.size = [&size](const std::wstring&) { return size; };
             check(find_version(vw, ve) == "0.2.2", "VarIable Weather 0.2.2's file: its release, not the 0.1.1 its log names");
+            size = 413696;
+            check(find_version(vw, ve) == "0.2.3", "3.5.3: VarIable Weather 0.2.3's file");
+            {
+                ModRow vu;
+                vu.name = "ViceUnbound";
+                vu.key = L"viceunbound";
+                vu.kind = kVisePlugin;
+                ModFile uf;
+                uf.on = true;
+                uf.on_path = L"C:\\plugins\\ViceUnbound.asi";
+                vu.files.push_back(uf);
+                size = 141824;
+                check(find_version(vu, ve) == "1.0.1", "3.5.3: ViceUnbound 1.0.1's file");
+            }
             size = 400000;
             check(find_version(vw, ve) == "0.1.1", "a file the page doesn't know: the version its log names");
         }

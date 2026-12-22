@@ -12,7 +12,7 @@ Each one works without the other. With both, Start Menu's Manage Mods row opens 
 
 ![Start Menu: Start game, Saves, Settings, Manage Mods and Quit under the game's logo, on a darkened sunset](docs/start-menu.jpg)
 
-**Download: [Start Menu 1.4.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.4.0) · [Manage Mods 3.5.2](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.2)**
+**Download: [Start Menu 1.4.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.4.0) · [Manage Mods 3.5.3](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.3)**
 
 ## What you need
 
@@ -150,13 +150,13 @@ It also adds **[Save & Quit](#save--quit)** right below it, which saves the game
 The page looks for the mods each time it opens:
 
 - VODKA's mods: the `.dll` and `.asi` files in VODKA's mods folder;
-- VISE's plugins: `<VODKA>\plugins\*.asi` (not VISE's own);
+- VISE's plugins: `<VODKA>\plugins\*.asi` (not VISE's own; ViceLiving's helper, `ViceLivingLink.asi`, is part of ViceLiving);
 - VISE's scripts: `<VODKA>\scripts\*.luau` (a script named after another, like `street_scene_settings`, is part of that one);
 - the ones turned off.
 
 A mod the game didn't load says "Not running"; for a plugin VISE refused, the page says why, from VISE's log. Manage Mods itself isn't listed.
 
-The version beside a mod's name is, in this order: the `version=` of its `modsettings.ini`; the version in its file (Windows' file version); a script's `VERSION = "x"`; a version written right after the mod's name in its file; the version its own log names (for a mod that updates itself); or the version of a release the file is known to match. A mod with none of these shows no version. The GitHub page is the `link=` of its `modsettings.ini`, or the page Manage Mods knows for that mod.
+The version beside a mod's name is, in this order: the `version=` of its `modsettings.ini`; the version in its file (Windows' file version); the version of a release its file is known to match; a script's `VERSION = "x"`; a version written right after the mod's name in its file; or the version its own log names (for a mod that updates itself). A mod with none of these shows no version. The GitHub page is the `link=` of its `modsettings.ini`, or the page Manage Mods knows for that mod.
 
 ### Using the page
 
@@ -198,7 +198,11 @@ Turning a mod off puts its files where the loaders don't look, and turning it on
 - a VISE plugin or script: it moves into a `.disabled` folder beside it (`plugins\.disabled\`, `scripts\.disabled\`);
 - a mod's phone apps (Phone Kit apps whose `app.json` names the mod's folder, in `mods` or `plugins`, like ViceLiving's `living-*` apps) move into `scripts\phone_kit\apps\.disabled\` with it.
 
-A mod turned off still runs until the game restarts, and one turned on starts when the game restarts; the page says so. VISE's scripts are the exception: a script turned on starts once saved, when the game goes on. If a mod needs another one (ViceLiving needs Phone Kit), the page warns when that one is off.
+All of a mod's files go together: ViceLiving's are its plugin, its helper plugin and its phone's script.
+
+A mod turned off still runs until the game restarts, and one turned on starts when the game restarts; the page says so. VISE's scripts are the exception: a script turned on starts once saved, when the game goes on. If a mod needs another one (ViceLiving before 1.16 needs Phone Kit), the page warns when that one is off.
+
+A mod turned off that puts one of its files back while it still runs has it turned off again. ViceLiving does that once the game has loaded, and may say on the screen that its phone apps were set up just now: it is off from the next start all the same.
 
 ### Saving
 
@@ -330,7 +334,7 @@ The source (`ManageMods/manage_mods.cpp`, near "the page opened from the start m
 ### Installing Manage Mods
 
 1. Close the game.
-2. Download `ManageMods-3.5.2.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.2) and open it.
+2. Download `ManageMods-3.5.3.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.3) and open it.
 3. Copy `ManageMods.asi` from the zip's `plugins` folder into `<VODKA>\plugins`.
 4. Start the game. The row joins the pause menu once the game has loaded.
 
@@ -365,11 +369,11 @@ You need Visual Studio 2022 (or its Build Tools) with C++. Manage Mods' source a
 - `playthrough_files.h` holds the code both share: the story saves and the playthroughs' folders.
 - `progress\include` holds VISE's `vise.h`, under VISE's license (`VISE-LICENSE.txt`).
 
-**Manage Mods:** `ManageMods\manage_mods.cpp` is put together by `splice.py` from the fragments in `ManageMods\frag`, the base `mod_settings.cpp` and the edit scripts `edits_330.py`, `edits_340.py`, `edits_350.py` and `edits_352.py`. Edit the fragments, then run `python splice.py` in `ManageMods`, then `build.cmd`, which builds `ManageMods.asi` and `manage_mods_test.exe`.
+**Manage Mods:** `ManageMods\manage_mods.cpp` is put together by `splice.py` from the fragments in `ManageMods\frag`, the base `mod_settings.cpp` and the edit scripts `edits_330.py`, `edits_340.py`, `edits_350.py`, `edits_352.py` and `edits_353.py`. Edit the fragments, then run `python splice.py` in `ManageMods`, then `build.cmd`, which builds `ManageMods.asi` and `manage_mods_test.exe`.
 
 - `manage_mods_test.exe <folder> [ManageMods.asi] [background.jpg]` runs the tests and draws the page into pictures in that folder, which must already exist. Given Start Menu's `background.jpg`, it draws the start menu's pictures over it.
 - `manage_mods_test.exe --real <VODKA> [folder] [background.jpg]` prints what the page would show of the mods installed there (and draws it), changing nothing. Set `LARP_MODS_DIR` to `<VODKA>\mods` first, for the right names and versions.
-- `test\build_row_test.cmd` builds `row_timing.exe`, a stand-in VISE that checks when the rows are added, Street Scene's events, and Save & Quit with a stand-in game: give it `ManageMods.asi`. `test\build_wheel_test.cmd` builds a test of the mouse wheel hook.
+- `test\build_row_test.cmd` builds `row_timing.exe`, a stand-in VISE that checks when the rows are added, Street Scene's events, Save & Quit with a stand-in game, and a mod turned off in the start menu: give it `ManageMods.asi`. `test\build_wheel_test.cmd` builds a test of the mouse wheel hook.
 - Builds aren't bit-identical: MSVC writes the build time into the file, and names the source's anonymous namespace after the folder it was built in. `python pe_same.py <a.asi> <b.asi>` compares two builds with those masked.
 - `include` holds VISE's headers (`vise.h` and `vise\game_ui.hpp`, under VISE's license in `VISE-LICENSE.txt`) and `modsettings.hpp`, the header a mod uses to put its keys on the page.
 
@@ -402,6 +406,13 @@ You need Visual Studio 2022 (or its Build Tools) with C++. Manage Mods' source a
 - Start game and Quit at the left of the game's start screen, on the darkened sunset, with the keyboard, the mouse or an Xbox controller.
 
 ### Manage Mods
+
+**3.5.3**
+- ViceLiving is one row: its helper plugin, `ViceLivingLink.asi`, had a row of its own. One switch turns all of ViceLiving's files on or off.
+- ViceLiving 1.16 and later has a phone of its own, so the page no longer says it needs Phone Kit.
+- The versions of ViceLiving 1.17, ViceUnbound 1.0.1 and VarIable Weather 0.2.3. The release a mod's file is known to match now counts before what the mod's script says (the script of ViceLiving 1.17 says 1.16).
+- ViceLiving turned off in the start menu, and the game started without a restart, put its phone's two files back as the game loaded, and would have been half on the next time. Those are turned off again now.
+- A file that is there twice, the same one turned on and turned off, no longer keeps its mod from being turned off.
 
 **3.5.2**
 - F4 can't be a mod's key any more: VISE opens its menu with F4 as well as Insert (unless Kerosene is installed). The page also refuses the key VISE's menu or ViceHook's reload is set to in their settings, and says why.

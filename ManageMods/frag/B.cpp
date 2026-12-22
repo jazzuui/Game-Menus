@@ -39,12 +39,47 @@ uint64_t file_size(const std::wstring& path)
     return (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
 }
 
+// Whether two files hold the same bytes; false for a folder or an empty file.
+bool same_file(const std::wstring& a, const std::wstring& b)
+{
+    const uint64_t size = file_size(a);
+    if (size == 0 || size != file_size(b))
+        return false;
+    const auto open = [](const std::wstring& path) {
+        return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    };
+    const HANDLE x = open(a), y = open(b);
+    bool same = x != INVALID_HANDLE_VALUE && y != INVALID_HANDLE_VALUE;
+    std::string p(65536, '\0'), q(65536, '\0');
+    for (uint64_t left = size; same && left > 0;) {
+        const DWORD want = static_cast<DWORD>(std::min<uint64_t>(left, p.size()));
+        DWORD got_x = 0, got_y = 0;
+        same = ReadFile(x, p.data(), want, &got_x, nullptr) && ReadFile(y, q.data(), want, &got_y, nullptr) &&
+               got_x == want && got_y == want && std::memcmp(p.data(), q.data(), want) == 0;
+        left -= want;
+    }
+    for (const HANDLE file : {x, y}) {
+        if (file != INVALID_HANDLE_VALUE)
+            CloseHandle(file);
+    }
+    return same;
+}
+
 // Moves a file or a folder, making the folder it goes to. On one drive it is
 // a rename, so a mod the game has loaded moves too. Never over another one:
-// false, and `error` says why.
+// false, and `error` says why. The same file there already, byte for byte, is
+// not another one (3.5.3: a mod can put a file of its back, as ViceLiving
+// does): one of the two goes.
 bool move_path(const std::wstring& from, const std::wstring& to, std::string* error)
 {
     if (path_exists(to)) {
+        // This one takes the other's place. When the game has the other one
+        // loaded it can't be replaced: this one goes then.
+        if (same_file(from, to) &&
+            (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ||
+             DeleteFileW(from.c_str())))
+            return true;
         if (error)
             *error = "there is a " + utf8(leaf(to)) + " there already";
         return false;

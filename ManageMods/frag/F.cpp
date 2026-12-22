@@ -4,7 +4,9 @@
 // (the .dll and .asi files in the mods folder and in the mods folder beside
 // vodka.exe; one file of a name), VISE's plugins (plugins\*.asi, not VISE's
 // own nor this one) and VISE's scripts (scripts\*.luau; a script whose name
-// starts with a mod's is that mod's, as phone_kit_runtime is Phone Kit's).
+// starts with a mod's is that mod's, as phone_kit_runtime is Phone Kit's). A
+// plugin that is a mod's helper (kParts: ViceLivingLink.asi is ViceLiving's)
+// is that mod's too (3.5.3).
 // Turned off: X.dll.disabled (or .off) beside them, or plugins\.disabled\X.asi
 // and scripts\.disabled\X.luau. A mod's Phone Kit apps (scripts\phone_kit\
 // apps: an app whose app.json names a file in the mod's folder, mods\<name>\
@@ -49,6 +51,9 @@ struct Known {
     const char* note;
     const char* link;
     const char* needs;
+    // match_name of a file of the mod's own with which it doesn't need that
+    // one (3.5.3).
+    const wchar_t* needless = nullptr;
 };
 
 const Known kKnown[] = {
@@ -73,7 +78,7 @@ const Known kKnown[] = {
     {L"viradio", "vi_radio", "A radio station of its own, playing Spotify or your own music.", nullptr,
      "github.com/c4k3ss/GTA-VI-Spotify-Radio", nullptr},
     {L"viceliving", "ViceLiving", "Homes, businesses, cars and furniture to buy through its apps on the phone.",
-     nullptr, "github.com/pictoe/vice-living", "Phone Kit"},
+     nullptr, "github.com/pictoe/vice-living", "Phone Kit", L"vicelivingphone"},   // 1.16 on: a phone of its own
     {L"viceunbound", "ViceUnbound", "No altitude limit and no map limit.", nullptr,
      "github.com/paulohenriquekavasouza/viceunbound", nullptr},
 };
@@ -83,6 +88,28 @@ const Known* known(const std::wstring& key)
     for (const Known& k : kKnown) {
         if (key == k.key)
             return &k;
+    }
+    return nullptr;
+}
+
+// Plugins that are part of another mod: a helper the mod puts beside its own
+// plugin (3.5.3). Its files too: one row, one switch for them all.
+struct KnownPart {
+    const wchar_t* key;     // match_name of the helper's file's name
+    const wchar_t* owner;   // the mod's key
+};
+
+const KnownPart kParts[] = {
+    // Its side of VISE's events (1.13 on), and its phone's program (1.16 on).
+    {L"vicelivinglink", L"viceliving"},
+};
+
+// The key of the mod the plugin `key` is a helper of; nullptr: a mod of its own.
+const wchar_t* part_of(const std::wstring& key)
+{
+    for (const KnownPart& p : kParts) {
+        if (key == p.key)
+            return p.owner;
     }
     return nullptr;
 }
@@ -98,11 +125,13 @@ struct KnownRelease {
 const KnownRelease kReleases[] = {
     {L"achievements", 2665472, "3.2.0"},   {L"streetscene", 170816, "1.3.0"},
     {L"variableweather", 360960, "0.1.1"}, {L"variableweather", 405504, "0.2.2"},
-    {L"viceliving", 1227776, "1.9.2"},     {L"viceliving", 2373120, "1.13"},
-    {L"viceunbound", 138240, "1.0.0"},     {L"vipresence", 189952, "1.0.0"},
-    {L"vipresence", 188416, "1.1.0"},      {L"vipresence", 189440, "1.2.0"},
-    {L"vipresence", 218112, "1.3.0"},      {L"vipresence", 244224, "1.4.0"},
-    {L"viradio", 1083904, "0.3.2"},        {L"viradio", 1144320, "0.3.3"},
+    {L"variableweather", 413696, "0.2.3"}, {L"viceliving", 1227776, "1.9.2"},
+    {L"viceliving", 2373120, "1.13"},      {L"viceliving", 2729472, "1.17"},
+    {L"viceunbound", 138240, "1.0.0"},     {L"viceunbound", 141824, "1.0.1"},
+    {L"vipresence", 189952, "1.0.0"},      {L"vipresence", 188416, "1.1.0"},
+    {L"vipresence", 189440, "1.2.0"},      {L"vipresence", 218112, "1.3.0"},
+    {L"vipresence", 244224, "1.4.0"},      {L"viradio", 1083904, "0.3.2"},
+    {L"viradio", 1144320, "0.3.3"},
 };
 
 // A file's name without its folder or its last extension.
@@ -370,11 +399,12 @@ std::string update_check_version(const std::string& log)
 }
 
 // The mod's version, as far as the page can tell: its own file's version
-// resource, its scripts' VERSION, a version after its name in its file, a
-// release of it the page knows by its file's size, a version in its log.
+// resource, a release of it the page knows by its file's size, its scripts'
+// VERSION, a version after its name in its file, a version in its log.
 // Empty: none of these say. (modsettings.ini's version comes over this one.)
-// A known release comes before the log: a mod may name an older version in
-// its log than its release has (VarIable Weather 0.2.2 logs 0.1.1).
+// A known release comes before what the mod says elsewhere, which can be
+// older: VarIable Weather 0.2.2 logs 0.1.1, and the script of ViceLiving
+// 1.17's phone says 1.16 (3.5.3).
 std::string find_version(const ModRow& m, const Env& env)
 {
     if (m.files.empty())
@@ -384,6 +414,13 @@ std::string find_version(const ModRow& m, const Env& env)
     if (m.kind != kViseScript && env.version) {
         if (std::string v = env.version(path); !v.empty())
             return v;
+    }
+    if (env.size) {
+        const uint64_t size = env.size(path);
+        for (const KnownRelease& r : kReleases) {
+            if (m.key == r.key && size == r.size)
+                return r.version;
+        }
     }
     for (const ModFile& f : m.files) {
         if (f.folder || lower(f.on_path).find(L".luau") == std::wstring::npos || !env.head)
@@ -398,13 +435,6 @@ std::string find_version(const ModRow& m, const Env& env)
     if (m.kind != kViseScript && env.head) {
         if (std::string v = version_after(env.head(path, 8u << 20), names, 12, false, false, 2); !v.empty())
             return v;
-    }
-    if (env.size) {
-        const uint64_t size = env.size(path);
-        for (const KnownRelease& r : kReleases) {
-            if (m.key == r.key && size == r.size)
-                return r.version;
-        }
     }
     if (env.tail) {
         // Its log, beside it with the mod on: the last version it wrote.
@@ -681,9 +711,34 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         m.file = settings_file(f.file.on_path, at, env);
         return m;
     };
+    std::vector<Found> parts;   // plugins that are a mod's helpers
     for (const Found& f : found) {
-        if (f.kind != kViseScript)
+        if (f.kind == kVisePlugin && part_of(match_name(stem_of(f.name))))
+            parts.push_back(f);
+        else if (f.kind != kViseScript)
             mods.push_back(make(f));
+    }
+    // The mod another file is part of. One turned on before one turned off: a
+    // mod can be in two folders, turned off in one (ViceLiving's installer
+    // leaves it so).
+    const auto owner_of = [&](const std::function<bool(const ModRow&)>& its) {
+        const auto on = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) { return m.on && its(m); });
+        return on != mods.end() ? on : std::find_if(mods.begin(), mods.end(), its);
+    };
+    // A helper plugin is its mod's; without that mod it is one of its own.
+    for (const Found& f : parts) {
+        const std::wstring key = part_of(match_name(stem_of(f.name)));
+        const auto owner = owner_of([&](const ModRow& m) { return m.key == key; });
+        if (owner == mods.end()) {
+            mods.push_back(make(f));
+            continue;
+        }
+        owner->files.push_back(f.file);
+        // VISE didn't load the helper of a mod that runs: the mod says why.
+        if (owner->running && owner->on && f.file.on && owner->why.empty() && env.loaded && !env.loaded(f.file.on_path)) {
+            if (const std::string why = plugin_reason(at.vise_log, f.name); !why.empty())
+                owner->why = utf8(f.name) + ": " + why;
+        }
     }
     // Scripts, shortest names first: street_scene_settings joins street_scene.
     std::vector<Found> scripts;
@@ -695,12 +750,19 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
                      [](const Found& a, const Found& b) { return stem_of(a.name).size() < stem_of(b.name).size(); });
     for (const Found& f : scripts) {
         const std::wstring key = match_name(stem_of(f.name));
-        auto owner = std::find_if(mods.begin(), mods.end(),
-                                  [&](const ModRow& m) { return m.key.size() >= 4 && starts_with(key, m.key); });
+        const auto owner = owner_of([&](const ModRow& m) { return m.key.size() >= 4 && starts_with(key, m.key); });
         if (owner != mods.end())
             owner->files.push_back(f.file);
         else
             mods.push_back(make(f));
+    }
+    // A mod that has with it what it needed another one for (3.5.3).
+    for (ModRow& m : mods) {
+        const Known* k = known(m.key);
+        if (k && k->needless && std::any_of(m.files.begin(), m.files.end(), [&](const ModFile& f) {
+                return match_name(stem_of(f.on_path)) == k->needless;
+            }))
+            m.needs.clear();
     }
     // A mod's Phone Kit apps.
     for (ModRow& m : mods) {
