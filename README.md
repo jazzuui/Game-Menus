@@ -20,7 +20,7 @@ Each one works without the other. With both, Start Menu's Manage Mods row opens 
 - VODKA, which plays the game on PC. Both mods were tested with VODKA 0.8.1.
 - For Manage Mods, and for Start Menu's story %: VISE in VODKA's folder (`vise_core.dll` and a `plugins` folder beside `vodka.exe`). Tested with VISE 0.9.1. Start Menu itself doesn't need VISE.
 
-**No game files are shared in any of my mods**, and I don't support the use of illegally obtained game files.
+**No game files are shared in any of my mods.**
 
 > [!IMPORTANT]
 > Both mods have only been tested with VODKA as the Americas Launcher installs and starts it. Below, `<VODKA>` is the folder with `vodka.exe`. With the launcher that is
