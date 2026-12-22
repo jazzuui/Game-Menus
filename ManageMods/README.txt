@@ -1,4 +1,4 @@
-Manage Mods 3.5.1 - every installed mod in the pause menu, and Save & Quit
+Manage Mods 3.5.2 - every installed mod in the pause menu, and Save & Quit
 ==========================================================================
 
 What it does
@@ -198,9 +198,10 @@ Keys
 While the page waits for a key ("Press a key"), it takes the next key you
 press on the keyboard; Backspace (or B on a pad) cancels. It refuses these,
 and says why:
-  - F5 to F10 (VODKA's own keys), Insert (VISE's menu), Scroll Lock
+  - F5 to F10 (VODKA's own keys), Insert and F4 (VISE's menu), Scroll Lock
     (ViceHook's reload), and Å and ´ on a Nordic keyboard (VODKA's aim
-    sensitivity);
+    sensitivity); also a key VISE's menu or ViceHook's reload is set to
+    instead (in vise-menu-settings.json or ViceHook.ini), Home say;
   - keys a settings file has no name for: Enter, Tab, Shift and so on (the
     arrows and Space have names: Left, Right, Up, Down and Space);
   - keys the mod says it can't use.
@@ -367,6 +368,13 @@ README is in: ManageMods in the mods folder. That is
 (it hands the game that mods folder), and %LOCALAPPDATA%\larp\mods\ManageMods
 when the game starts without one. VISE loads plugins only from plugins\, so
 the spare copy here does nothing until it is copied there.
+
+Changes in 3.5.2
+----------------
+  - F4 can't be a mod's key any more: VISE opens its menu with F4 as well
+    as Insert (unless Kerosene is installed). The page also refuses the key
+    VISE's menu or ViceHook's reload is set to in their settings, and says
+    why.
 
 Changes in 3.5.1
 ----------------

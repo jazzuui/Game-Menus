@@ -199,6 +199,13 @@ std::wstring key_for(const Row& r, uint32_t vk, uint32_t held, const Env& env, s
         why = v;
         return {};
     }
+    // 3.5.2: VISE's own keys as its settings say (Env::vise_keys): F4 opens its menu too.
+    for (const auto& [key, what] : env.vise_keys) {
+        if (key == vk) {
+            why = cap + " " + what + ".";
+            return {};
+        }
+    }
     const std::wstring ours = key_text(vk, env.layouts);
     if (ours.empty()) {
         const std::string game = controls_of(env.controls, vk);

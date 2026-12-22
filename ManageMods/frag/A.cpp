@@ -109,9 +109,10 @@
 // Keys: the ones modsettings.hpp lists (what a settings file can name, the
 // arrows too since 3.1.0 and Space since 3.1.1), and for a mod not made for
 // the page the names its file's notes use (PageUp, F11, NumPad5, 0x7A,
-// Ctrl+Shift+A). Not VODKA's F5-F10 and [ ], VISE's Insert or ViceHook's
-// Scroll Lock, nor a key a settings file has no name for (Enter, Tab ...:
-// VODKA's controller keys).
+// Ctrl+Shift+A). Not VODKA's F5-F10 and [ ], VISE's Insert and F4 or
+// ViceHook's Scroll Lock (3.5.2: nor the keys VISE's settings give its menu
+// and ViceHook's reload), nor a key a settings file has no name for (Enter,
+// Tab ...: VODKA's controller keys).
 // VODKA's key bindings (bindings.ini, beside the plugins folder) say which
 // game control a key also is; the page says so when a key is set to one (not
 // for a key its modsettings.ini marks alone=1: where it works the mod holds
@@ -166,7 +167,7 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.5.1";
+constexpr const char* kVersion = "3.5.2";
 constexpr char kRowLabel[] = "Manage Mods";
 constexpr char kTitle[] = "MANAGE MODS";
 constexpr wchar_t kOwnFolder[] = L"ManageMods";   // under the mods folder: backups, the restart's log

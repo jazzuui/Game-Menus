@@ -796,6 +796,9 @@ exec(io.open(os.path.join(here, 'edits_340.py'), encoding='utf-8').read())
 # ------------------------------------------------------------ 3.5.0 in T ----
 exec(io.open(os.path.join(here, 'edits_350.py'), encoding='utf-8').read())
 
+# ------------------------------------------------------------ 3.5.2 in J ----
+exec(io.open(os.path.join(here, 'edits_352.py'), encoding='utf-8').read())
+
 # ------------------------------------------------------------ assembly ----
 parts = [
     frag('A'),

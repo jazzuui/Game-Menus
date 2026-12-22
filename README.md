@@ -12,7 +12,7 @@ Each one works without the other. With both, Start Menu's Manage Mods row opens 
 
 ![Start Menu: Start game, Saves, Settings, Manage Mods and Quit under the game's logo, on a darkened sunset](docs/start-menu.jpg)
 
-**Download: [Start Menu 1.4.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.4.0) · [Manage Mods 3.5.1](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.1)**
+**Download: [Start Menu 1.4.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.4.0) · [Manage Mods 3.5.2](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.2)**
 
 ## What you need
 
@@ -233,7 +233,7 @@ The notes of the highlighted setting are shown under the settings, and a `[secti
 
 While the page waits for a key ("Press a key"), it takes the next key you press on the keyboard; Backspace (or B on a controller) cancels. It refuses these, and says why:
 
-- F5 to F10 (VODKA's own keys), Insert (VISE's menu), Scroll Lock (ViceHook's reload), and Å and ´ on a Nordic keyboard (VODKA's aim sensitivity);
+- F5 to F10 (VODKA's own keys), Insert and F4 (VISE's menu), Scroll Lock (ViceHook's reload), and Å and ´ on a Nordic keyboard (VODKA's aim sensitivity); also a key VISE's menu or ViceHook's reload is set to instead (in `vise-menu-settings.json` or `ViceHook.ini`), Home say;
 - keys a settings file has no name for: Enter, Tab, Shift and so on (the arrows and Space have names: Left, Right, Up, Down and Space);
 - keys the mod says it can't use.
 
@@ -330,7 +330,7 @@ The source (`ManageMods/manage_mods.cpp`, near "the page opened from the start m
 ### Installing Manage Mods
 
 1. Close the game.
-2. Download `ManageMods-3.5.1.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.1) and open it.
+2. Download `ManageMods-3.5.2.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.2) and open it.
 3. Copy `ManageMods.asi` from the zip's `plugins` folder into `<VODKA>\plugins`.
 4. Start the game. The row joins the pause menu once the game has loaded.
 
@@ -365,7 +365,7 @@ You need Visual Studio 2022 (or its Build Tools) with C++. Manage Mods' source a
 - `playthrough_files.h` holds the code both share: the story saves and the playthroughs' folders.
 - `progress\include` holds VISE's `vise.h`, under VISE's license (`VISE-LICENSE.txt`).
 
-**Manage Mods:** `ManageMods\manage_mods.cpp` is put together by `splice.py` from the fragments in `ManageMods\frag`, the base `mod_settings.cpp` and the edit scripts `edits_330.py`, `edits_340.py` and `edits_350.py`. Edit the fragments, then run `python splice.py` in `ManageMods`, then `build.cmd`, which builds `ManageMods.asi` and `manage_mods_test.exe`.
+**Manage Mods:** `ManageMods\manage_mods.cpp` is put together by `splice.py` from the fragments in `ManageMods\frag`, the base `mod_settings.cpp` and the edit scripts `edits_330.py`, `edits_340.py`, `edits_350.py` and `edits_352.py`. Edit the fragments, then run `python splice.py` in `ManageMods`, then `build.cmd`, which builds `ManageMods.asi` and `manage_mods_test.exe`.
 
 - `manage_mods_test.exe <folder> [ManageMods.asi] [background.jpg]` runs the tests and draws the page into pictures in that folder, which must already exist. Given Start Menu's `background.jpg`, it draws the start menu's pictures over it.
 - `manage_mods_test.exe --real <VODKA> [folder] [background.jpg]` prints what the page would show of the mods installed there (and draws it), changing nothing. Set `LARP_MODS_DIR` to `<VODKA>\mods` first, for the right names and versions.
@@ -402,6 +402,9 @@ You need Visual Studio 2022 (or its Build Tools) with C++. Manage Mods' source a
 - Start game and Quit at the left of the game's start screen, on the darkened sunset, with the keyboard, the mouse or an Xbox controller.
 
 ### Manage Mods
+
+**3.5.2**
+- F4 can't be a mod's key any more: VISE opens its menu with F4 as well as Insert (unless Kerosene is installed). The page also refuses the key VISE's menu or ViceHook's reload is set to in their settings, and says why.
 
 **3.5.1**
 - FramedVI, Phone Wallpaper's new name: the page knows it by its new file, `FramedVI.asi`, with its GitHub page, for when its folder has no `modsettings.ini`.

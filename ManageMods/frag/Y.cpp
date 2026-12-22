@@ -105,6 +105,7 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     // saved to its file only, and its race script reads them as it starts.
     env.emit = [](const std::string&, const std::string&) {};
     env.street_rep = [] { return std::pair<std::string, std::string>{}; };
+    env.vise_keys = vise_own_keys_in(runner, parent(self));   // 3.5.2: VISE's own keys (F4 opens its menu too)
     Places at;
     at.user_mods = root;
     at.homes = settings_homes();

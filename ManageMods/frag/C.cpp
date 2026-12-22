@@ -184,4 +184,86 @@ struct Env {
     // Starts the game again: it closes, and starts once it has ended. False:
     // `error` says why not (the game goes on).
     std::function<bool(std::string*)> restart;
+    // VISE's own keys (vise_own_keys) as its settings were when the page
+    // opened: no mod can have them (3.5.2). Empty: none known (the tests).
+    std::vector<std::pair<uint32_t, std::string>> vise_keys;
 };
+
+// VISE's own keys that no mod can have (3.5.2), with what each does, as VISE
+// 0.9.7 reads its settings (its menu's as 0.9.1 did):
+//  - its menu (`menu`: vise-menu.asi is there, turned on) opens with the key
+//    vise-menu-settings.json's toggle_vk names, if VISE allows that one
+//    (Insert, F4, F5, F8, F9 or Home), else with Insert; with Insert also F4,
+//    unless Kerosene.asi is beside it (`kerosene`); with F4 also Insert;
+//  - ViceHook (`hook`: ViceHook.dll is beside vodka.exe) reloads its mods
+//    with [keys] reload_key in ViceHook.ini, a number as GetPrivateProfileIntW
+//    reads it (0x: hex): Insert when it names none, a key ViceHook can't
+//    take, or ~; 0 there: no key.
+std::vector<std::pair<uint32_t, std::string>> vise_own_keys(const std::optional<std::string>& menu_settings,
+                                                            bool kerosene, bool menu,
+                                                            const std::optional<std::string>& hook_ini, bool hook)
+{
+    std::vector<std::pair<uint32_t, std::string>> keys;
+    const auto add = [&keys](uint32_t vk, const char* what) {
+        if (!vk)
+            return;
+        for (const auto& k : keys) {
+            if (k.first == vk)
+                return;
+        }
+        keys.emplace_back(vk, what);
+    };
+    if (menu) {
+        uint32_t toggle = 0;
+        const std::string text = menu_settings ? *menu_settings : std::string{};
+        const auto at = text.find("\"toggle_vk\"");
+        const auto colon = at == std::string::npos ? std::string::npos : text.find(':', at);
+        if (colon != std::string::npos) {
+            std::size_t i = colon + 1;
+            while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' || text[i] == '\n'))
+                ++i;
+            uint32_t n = 0;
+            std::size_t digits = 0;
+            for (; i < text.size() && text[i] >= '0' && text[i] <= '9' && digits < 4; ++i, ++digits)
+                n = n * 10 + static_cast<uint32_t>(text[i] - '0');
+            if (digits && (n == VK_INSERT || n == VK_F4 || n == VK_F5 || n == VK_F8 || n == VK_F9 || n == VK_HOME))
+                toggle = n;
+        }
+        const uint32_t vk = toggle ? toggle : VK_INSERT;
+        add(vk, "opens VISE's menu");
+        if (vk == VK_INSERT && !kerosene)
+            add(VK_F4, "opens VISE's menu");
+        if (vk == VK_F4)
+            add(VK_INSERT, "opens VISE's menu");
+    }
+    if (hook) {
+        int reload = VK_INSERT;
+        if (hook_ini) {
+            for (const auto& [key, value] : read_pairs(*hook_ini)) {
+                if (key != L"reload_key" || value.empty())
+                    continue;
+                const bool hex = value.size() > 1 && value[0] == L'0' && (value[1] == L'x' || value[1] == L'X');
+                reload = static_cast<int>(std::wcstol(value.c_str(), nullptr, hex ? 16 : 10));
+                break;
+            }
+            // ViceHook's valid_hook_key (no mouse buttons, no pad keys 0xC3 to 0xDA), and not ~.
+            const bool valid = reload == 0 || reload == VK_CANCEL ||
+                               (reload > VK_XBUTTON2 && reload < 255 && (reload < 0xC3 || reload > 0xDA));
+            if (!valid || reload == VK_OEM_3)
+                reload = VK_INSERT;
+        }
+        add(static_cast<uint32_t>(reload), "reloads ViceHook");
+    }
+    return keys;
+}
+
+// vise_own_keys for the game: `runner` is vodka.exe's folder (ViceHook.dll,
+// ViceHook.ini), `plugins` VISE's plugins folder (vise-menu.asi, its settings).
+std::vector<std::pair<uint32_t, std::string>> vise_own_keys_in(const std::wstring& runner, const std::wstring& plugins)
+{
+    const bool menu = !plugins.empty() && path_exists(plugins + L"\\vise-menu.asi");
+    const bool hook = !runner.empty() && path_exists(runner + L"\\ViceHook.dll");
+    return vise_own_keys(menu ? read_file(plugins + L"\\vise-menu-settings.json") : std::nullopt,
+                         menu && path_exists(plugins + L"\\Kerosene.asi"), menu,
+                         hook ? read_file(runner + L"\\ViceHook.ini") : std::nullopt, hook);
+}

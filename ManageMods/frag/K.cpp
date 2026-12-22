@@ -419,6 +419,51 @@
               "Insert is VISE's menu key");
         page_key(page, VK_ESCAPE, 0, env);
         check(!page.capture, "Esc cancels the wait");
+        // 3.5.2: VISE's own keys as its settings say (vise_own_keys).
+        {
+            using V = std::vector<uint32_t>;
+            const auto vks = [](const std::vector<std::pair<uint32_t, std::string>>& keys) {
+                V v;
+                for (const auto& k : keys)
+                    v.push_back(k.first);
+                return v;
+            };
+            check(vks(vise_own_keys(std::nullopt, false, true, std::nullopt, true)) == V{VK_INSERT, VK_F4},
+                  "VISE's keys by default: Insert and F4 open its menu, Insert reloads ViceHook");
+            check(vks(vise_own_keys(std::nullopt, true, true, std::nullopt, false)) == V{VK_INSERT},
+                  "with Kerosene.asi beside vise-menu.asi, Insert alone opens the menu");
+            check(vks(vise_own_keys(std::string("{\"version\": 1, \"ui\": {\"toggle_vk\": 115}}"), false, true,
+                                    std::string("[keys]\r\nreload_key=145\r\n"), true)) == V{VK_F4, VK_INSERT, VK_SCROLL},
+                  "the menu on F4 (Insert kept), ViceHook's reload on Scroll Lock");
+            check(vks(vise_own_keys(std::string("{\"ui\":{\"toggle_vk\":36}}"), false, true, std::nullopt, true)) ==
+                      V{VK_HOME, VK_INSERT},
+                  "the menu on Home: Home, and Insert as ViceHook's reload");
+            check(vks(vise_own_keys(std::string("{\"ui\":{\"toggle_vk\":65}}"), false, true,
+                                    std::string("[keys]\nreload_key=192\n"), true)) == V{VK_INSERT, VK_F4},
+                  "a menu key VISE doesn't allow (A), and ~ to reload: VISE's own defaults");
+            check(vks(vise_own_keys(std::nullopt, false, false, std::string("[keys]\nreload_key = 0x7A ; F11\n"), true)) ==
+                          V{VK_F11} &&
+                      vks(vise_own_keys(std::nullopt, false, false, std::string("[keys]\nreload_key=\n"), true)) ==
+                          V{VK_INSERT},
+                  "ViceHook.ini's number in hex, and an empty one: ViceHook's Insert");
+            check(vks(vise_own_keys(std::nullopt, true, true, std::string("[keys]\nreload_key=0\n"), true)) ==
+                          V{VK_INSERT} &&
+                      vise_own_keys(std::nullopt, false, false, std::nullopt, false).empty(),
+                  "reload_key=0: no reload key; no vise-menu.asi and no ViceHook.dll: no keys of theirs");
+        }
+        const auto refused = [&](uint32_t vk, const char* why) {
+            const bool kept = press(vk) == L"PageDown" && page.capture && page.status.find(why) != std::string::npos;
+            page_key(page, VK_ESCAPE, 0, env);
+            return kept && !page.capture;
+        };
+        env.vise_keys = vise_own_keys(std::nullopt, false, true, std::nullopt, true);
+        check(refused(VK_F4, "F4 opens VISE's menu."), "F4 is refused: it opens VISE's menu too, as Insert does");
+        env.vise_keys = vise_own_keys(std::string("{\"ui\":{\"toggle_vk\":36}}"), false, true,
+                                      std::string("[keys]\r\nreload_key=122\r\n"), true);
+        check(refused(VK_HOME, "Home opens VISE's menu.") && refused(VK_F11, "F11 reloads ViceHook.") &&
+                  press(VK_F4) == L"F4" && press(VK_NEXT) == L"PageDown",
+              "the keys VISE's and ViceHook's settings name are refused; F4 is free then");
+        env.vise_keys.clear();
         page.row = row_index(w2, L"force");
         page_act(page, kUp, env, now);
         check(page.row == row_index(w2, L"variance"), "up: the setting above");

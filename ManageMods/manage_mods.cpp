@@ -109,9 +109,10 @@
 // Keys: the ones modsettings.hpp lists (what a settings file can name, the
 // arrows too since 3.1.0 and Space since 3.1.1), and for a mod not made for
 // the page the names its file's notes use (PageUp, F11, NumPad5, 0x7A,
-// Ctrl+Shift+A). Not VODKA's F5-F10 and [ ], VISE's Insert or ViceHook's
-// Scroll Lock, nor a key a settings file has no name for (Enter, Tab ...:
-// VODKA's controller keys).
+// Ctrl+Shift+A). Not VODKA's F5-F10 and [ ], VISE's Insert and F4 or
+// ViceHook's Scroll Lock (3.5.2: nor the keys VISE's settings give its menu
+// and ViceHook's reload), nor a key a settings file has no name for (Enter,
+// Tab ...: VODKA's controller keys).
 // VODKA's key bindings (bindings.ini, beside the plugins folder) say which
 // game control a key also is; the page says so when a key is set to one (not
 // for a key its modsettings.ini marks alone=1: where it works the mod holds
@@ -166,7 +167,7 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.5.1";
+constexpr const char* kVersion = "3.5.2";
 constexpr char kRowLabel[] = "Manage Mods";
 constexpr char kTitle[] = "MANAGE MODS";
 constexpr wchar_t kOwnFolder[] = L"ManageMods";   // under the mods folder: backups, the restart's log
@@ -709,7 +710,89 @@ struct Env {
     // Starts the game again: it closes, and starts once it has ended. False:
     // `error` says why not (the game goes on).
     std::function<bool(std::string*)> restart;
+    // VISE's own keys (vise_own_keys) as its settings were when the page
+    // opened: no mod can have them (3.5.2). Empty: none known (the tests).
+    std::vector<std::pair<uint32_t, std::string>> vise_keys;
 };
+
+// VISE's own keys that no mod can have (3.5.2), with what each does, as VISE
+// 0.9.7 reads its settings (its menu's as 0.9.1 did):
+//  - its menu (`menu`: vise-menu.asi is there, turned on) opens with the key
+//    vise-menu-settings.json's toggle_vk names, if VISE allows that one
+//    (Insert, F4, F5, F8, F9 or Home), else with Insert; with Insert also F4,
+//    unless Kerosene.asi is beside it (`kerosene`); with F4 also Insert;
+//  - ViceHook (`hook`: ViceHook.dll is beside vodka.exe) reloads its mods
+//    with [keys] reload_key in ViceHook.ini, a number as GetPrivateProfileIntW
+//    reads it (0x: hex): Insert when it names none, a key ViceHook can't
+//    take, or ~; 0 there: no key.
+std::vector<std::pair<uint32_t, std::string>> vise_own_keys(const std::optional<std::string>& menu_settings,
+                                                            bool kerosene, bool menu,
+                                                            const std::optional<std::string>& hook_ini, bool hook)
+{
+    std::vector<std::pair<uint32_t, std::string>> keys;
+    const auto add = [&keys](uint32_t vk, const char* what) {
+        if (!vk)
+            return;
+        for (const auto& k : keys) {
+            if (k.first == vk)
+                return;
+        }
+        keys.emplace_back(vk, what);
+    };
+    if (menu) {
+        uint32_t toggle = 0;
+        const std::string text = menu_settings ? *menu_settings : std::string{};
+        const auto at = text.find("\"toggle_vk\"");
+        const auto colon = at == std::string::npos ? std::string::npos : text.find(':', at);
+        if (colon != std::string::npos) {
+            std::size_t i = colon + 1;
+            while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' || text[i] == '\n'))
+                ++i;
+            uint32_t n = 0;
+            std::size_t digits = 0;
+            for (; i < text.size() && text[i] >= '0' && text[i] <= '9' && digits < 4; ++i, ++digits)
+                n = n * 10 + static_cast<uint32_t>(text[i] - '0');
+            if (digits && (n == VK_INSERT || n == VK_F4 || n == VK_F5 || n == VK_F8 || n == VK_F9 || n == VK_HOME))
+                toggle = n;
+        }
+        const uint32_t vk = toggle ? toggle : VK_INSERT;
+        add(vk, "opens VISE's menu");
+        if (vk == VK_INSERT && !kerosene)
+            add(VK_F4, "opens VISE's menu");
+        if (vk == VK_F4)
+            add(VK_INSERT, "opens VISE's menu");
+    }
+    if (hook) {
+        int reload = VK_INSERT;
+        if (hook_ini) {
+            for (const auto& [key, value] : read_pairs(*hook_ini)) {
+                if (key != L"reload_key" || value.empty())
+                    continue;
+                const bool hex = value.size() > 1 && value[0] == L'0' && (value[1] == L'x' || value[1] == L'X');
+                reload = static_cast<int>(std::wcstol(value.c_str(), nullptr, hex ? 16 : 10));
+                break;
+            }
+            // ViceHook's valid_hook_key (no mouse buttons, no pad keys 0xC3 to 0xDA), and not ~.
+            const bool valid = reload == 0 || reload == VK_CANCEL ||
+                               (reload > VK_XBUTTON2 && reload < 255 && (reload < 0xC3 || reload > 0xDA));
+            if (!valid || reload == VK_OEM_3)
+                reload = VK_INSERT;
+        }
+        add(static_cast<uint32_t>(reload), "reloads ViceHook");
+    }
+    return keys;
+}
+
+// vise_own_keys for the game: `runner` is vodka.exe's folder (ViceHook.dll,
+// ViceHook.ini), `plugins` VISE's plugins folder (vise-menu.asi, its settings).
+std::vector<std::pair<uint32_t, std::string>> vise_own_keys_in(const std::wstring& runner, const std::wstring& plugins)
+{
+    const bool menu = !plugins.empty() && path_exists(plugins + L"\\vise-menu.asi");
+    const bool hook = !runner.empty() && path_exists(runner + L"\\ViceHook.dll");
+    return vise_own_keys(menu ? read_file(plugins + L"\\vise-menu-settings.json") : std::nullopt,
+                         menu && path_exists(plugins + L"\\Kerosene.asi"), menu,
+                         hook ? read_file(runner + L"\\ViceHook.ini") : std::nullopt, hook);
+}
 
 // ----------------------------------------------------------- words ----
 
@@ -3246,6 +3329,13 @@ std::wstring key_for(const Row& r, uint32_t vk, uint32_t held, const Env& env, s
     if (const std::string v = vodka_key(vk, env.layouts); !v.empty()) {
         why = v;
         return {};
+    }
+    // 3.5.2: VISE's own keys as its settings say (Env::vise_keys): F4 opens its menu too.
+    for (const auto& [key, what] : env.vise_keys) {
+        if (key == vk) {
+            why = cap + " " + what + ".";
+            return {};
+        }
     }
     const std::wstring ours = key_text(vk, env.layouts);
     if (ours.empty()) {
@@ -12811,6 +12901,7 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
         std::lock_guard<std::mutex> lock(p->street_mutex);
         return p->street_rep;
     };
+    env.vise_keys = vise_own_keys_in(p->runner, parent(p->self));   // 3.5.2: VISE's own keys (F4 opens its menu too)
     Places at;
     at.user_mods = p->root;
     at.homes = settings_homes();
@@ -13737,6 +13828,7 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     // saved to its file only, and its race script reads them as it starts.
     env.emit = [](const std::string&, const std::string&) {};
     env.street_rep = [] { return std::pair<std::string, std::string>{}; };
+    env.vise_keys = vise_own_keys_in(runner, parent(self));   // 3.5.2: VISE's own keys (F4 opens its menu too)
     Places at;
     at.user_mods = root;
     at.homes = settings_homes();
@@ -15237,6 +15329,51 @@ int wmain(int argc, wchar_t** argv)
               "Insert is VISE's menu key");
         page_key(page, VK_ESCAPE, 0, env);
         check(!page.capture, "Esc cancels the wait");
+        // 3.5.2: VISE's own keys as its settings say (vise_own_keys).
+        {
+            using V = std::vector<uint32_t>;
+            const auto vks = [](const std::vector<std::pair<uint32_t, std::string>>& keys) {
+                V v;
+                for (const auto& k : keys)
+                    v.push_back(k.first);
+                return v;
+            };
+            check(vks(vise_own_keys(std::nullopt, false, true, std::nullopt, true)) == V{VK_INSERT, VK_F4},
+                  "VISE's keys by default: Insert and F4 open its menu, Insert reloads ViceHook");
+            check(vks(vise_own_keys(std::nullopt, true, true, std::nullopt, false)) == V{VK_INSERT},
+                  "with Kerosene.asi beside vise-menu.asi, Insert alone opens the menu");
+            check(vks(vise_own_keys(std::string("{\"version\": 1, \"ui\": {\"toggle_vk\": 115}}"), false, true,
+                                    std::string("[keys]\r\nreload_key=145\r\n"), true)) == V{VK_F4, VK_INSERT, VK_SCROLL},
+                  "the menu on F4 (Insert kept), ViceHook's reload on Scroll Lock");
+            check(vks(vise_own_keys(std::string("{\"ui\":{\"toggle_vk\":36}}"), false, true, std::nullopt, true)) ==
+                      V{VK_HOME, VK_INSERT},
+                  "the menu on Home: Home, and Insert as ViceHook's reload");
+            check(vks(vise_own_keys(std::string("{\"ui\":{\"toggle_vk\":65}}"), false, true,
+                                    std::string("[keys]\nreload_key=192\n"), true)) == V{VK_INSERT, VK_F4},
+                  "a menu key VISE doesn't allow (A), and ~ to reload: VISE's own defaults");
+            check(vks(vise_own_keys(std::nullopt, false, false, std::string("[keys]\nreload_key = 0x7A ; F11\n"), true)) ==
+                          V{VK_F11} &&
+                      vks(vise_own_keys(std::nullopt, false, false, std::string("[keys]\nreload_key=\n"), true)) ==
+                          V{VK_INSERT},
+                  "ViceHook.ini's number in hex, and an empty one: ViceHook's Insert");
+            check(vks(vise_own_keys(std::nullopt, true, true, std::string("[keys]\nreload_key=0\n"), true)) ==
+                          V{VK_INSERT} &&
+                      vise_own_keys(std::nullopt, false, false, std::nullopt, false).empty(),
+                  "reload_key=0: no reload key; no vise-menu.asi and no ViceHook.dll: no keys of theirs");
+        }
+        const auto refused = [&](uint32_t vk, const char* why) {
+            const bool kept = press(vk) == L"PageDown" && page.capture && page.status.find(why) != std::string::npos;
+            page_key(page, VK_ESCAPE, 0, env);
+            return kept && !page.capture;
+        };
+        env.vise_keys = vise_own_keys(std::nullopt, false, true, std::nullopt, true);
+        check(refused(VK_F4, "F4 opens VISE's menu."), "F4 is refused: it opens VISE's menu too, as Insert does");
+        env.vise_keys = vise_own_keys(std::string("{\"ui\":{\"toggle_vk\":36}}"), false, true,
+                                      std::string("[keys]\r\nreload_key=122\r\n"), true);
+        check(refused(VK_HOME, "Home opens VISE's menu.") && refused(VK_F11, "F11 reloads ViceHook.") &&
+                  press(VK_F4) == L"F4" && press(VK_NEXT) == L"PageDown",
+              "the keys VISE's and ViceHook's settings name are refused; F4 is free then");
+        env.vise_keys.clear();
         page.row = row_index(w2, L"force");
         page_act(page, kUp, env, now);
         check(page.row == row_index(w2, L"variance"), "up: the setting above");
