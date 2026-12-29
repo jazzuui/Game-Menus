@@ -14,6 +14,8 @@ Each one works without the other. With both, Start Menu's Manage Mods row opens 
 
 **Download: [Start Menu 1.4.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.4.0) · [Manage Mods 3.5.3](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.5.3)**
 
+**Fluxer server:** [midnightswan.dev/fluxer](https://midnightswan.dev/fluxer), for questions, ideas and news.
+
 ## What you need
 
 - A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
