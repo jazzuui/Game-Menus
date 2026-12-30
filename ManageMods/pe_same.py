@@ -2,10 +2,8 @@
 # into the file (COFF header, export directory, debug directory entries) and
 # a checksum. It also names the source file's anonymous namespace
 # ?A0x<8 hex digits> in the RTTI type names, a tag made from the folder the
-# source was built in: builds a-g of 3.5.0, all built in one folder at
-# different times, carry the same tag (0d192203), 3.4.0's folder gave
-# 75296d59, and this folder gives b3c71e09. So two builds of the same source
-# differ in those bytes only. This compares the files with those fields set
+# source was built in: another folder, another tag. So two builds of the same
+# source differ in those bytes only. This compares the files with those fields set
 # to zero.
 #   python -I pe_same.py <a.asi> <b.asi>
 # Prints "same" (exit 0) or where they differ (exit 1).

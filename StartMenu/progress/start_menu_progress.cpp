@@ -10,14 +10,14 @@
 // and the overall % to the current playthrough's progress.ini, in its folder:
 //   <VODKA's data folder>\7952987A\saves\playthroughs\<its folder>\progress.ini
 //   [progress]
-//   story=50.49
-//   overall=46.64
+//   story=12.49
+//   overall=9.31
 //   time=<when, Unix seconds>
 // which Start Menu shows on its start screen. The current playthrough is the
 // one playthroughs.ini names (Start Menu writes it).
 //   The folders are named for their playthroughs (Start Menu 1.4.0 and
 // later; playthroughs.ini says folders=named): its number, the mission of its
-// newest story save and its story %, "1 - First Impressions 50%"
+// newest story save and its story %, "1 - A Quiet Beginning 12%"
 // (playthrough_files.h, shared with Start Menu, which names them at its
 // start). While the game plays, the current playthrough's story saves are in
 // the game's save folder and its own folder holds only its progress.ini.
@@ -297,7 +297,7 @@ int current_playthrough(const std::string& index, bool* switching, bool* named)
     return current;
 }
 
-// 5049: "50.49" (a dot, whatever the language).
+// 1249: "12.49" (a dot, whatever the language).
 std::string decimal(int32_t hundredths)
 {
     char text[32];

@@ -244,8 +244,8 @@ int run(const wchar_t* asi)
     const uint64_t now = 1767000000;
     fake_container(game, kAuto, 7, now - 60, L"(Autosave) Prologue");
     fake_container(game, L"Player~333dc56ddffd8ea0", 3, now, L"");
-    make_folders(home + L"\\1 - First Impressions 50%");
-    write_all(home + L"\\1 - First Impressions 50%\\progress.ini", "[progress]\r\nstory=50.49\r\n");
+    make_folders(home + L"\\1 - A Quiet Beginning 12%");
+    write_all(home + L"\\1 - A Quiet Beginning 12%\\progress.ini", "[progress]\r\nstory=12.49\r\n");
     make_folders(home + L"\\2 - New story");
     const std::wstring index = home + L"\\playthroughs.ini";
     write_all(index, "[state]\r\ncurrent=2\r\npicked=2\r\nnext=3\r\nfolders=named\r\n\r\n[1]\r\nname=Playthrough 1\r\n\r\n"
@@ -298,37 +298,37 @@ int run(const wchar_t* asi)
           "another category's % isn't written; nothing renamed");
     // The story and the overall, as the game sets them in a batch: written,
     // and the folder named for the playthrough as it is now.
-    call_category(kStory, 50.49f);
-    call_overall(46.6392f);
-    check(g_original_calls == 3 && g_original_args[0] == cell(46.6392f), "the overall: the game's function gets it");
-    const std::wstring a = home + L"\\2 - Prologue 50%";
+    call_category(kStory, 12.49f);
+    call_overall(9.3142f);
+    check(g_original_calls == 3 && g_original_args[0] == cell(9.3142f), "the overall: the game's function gets it");
+    const std::wstring a = home + L"\\2 - Prologue 12%";
     check(folder_comes(a, 3000) && !is_dir(home + L"\\2 - New story"),
-          "playthrough 2's folder renamed \"2 - Prologue 50%\" (its newest save's mission, its story % rounded down)");
-    check(file_says(a + L"\\progress.ini", "story=50.49\r\n", 3000), "its progress.ini in it: story=50.49");
+          "playthrough 2's folder renamed \"2 - Prologue 12%\" (its newest save's mission, its story % rounded down)");
+    check(file_says(a + L"\\progress.ini", "story=12.49\r\n", 3000), "its progress.ini in it: story=12.49");
     const std::string first = read_all(a + L"\\progress.ini");
     std::printf("    playthrough 2's progress.ini:\n%s", first.c_str());
-    check(has(first, "[progress]\r\n") && has(first, "overall=46.64\r\n") && has(first, "time="),
-          "with [progress], overall=46.64 and the time");
-    check(is_dir(home + L"\\1 - First Impressions 50%"), "playthrough 1's folder left as it is");
+    check(has(first, "[progress]\r\n") && has(first, "overall=9.31\r\n") && has(first, "time="),
+          "with [progress], overall=9.31 and the time");
+    check(is_dir(home + L"\\1 - A Quiet Beginning 12%"), "playthrough 1's folder left as it is");
     // The same values again: not written again, nothing renamed.
     const uint64_t before = written_at(a + L"\\progress.ini");
     Sleep(50);
-    call_category(kStory, 50.49f);
-    call_overall(46.6392f);
+    call_category(kStory, 12.49f);
+    call_overall(9.3142f);
     Sleep(1200);
     check(written_at(a + L"\\progress.ini") == before && is_dir(a), "the same values again: not written again, the same name");
     // Out of range: ignored.
     call_category(kStory, 150.0f);
     call_category(kStory, -1.0f);
     Sleep(1200);
-    check(has(read_all(a + L"\\progress.ini"), "story=50.49\r\n") && is_dir(a), "150% and -1%: ignored");
+    check(has(read_all(a + L"\\progress.ini"), "story=12.49\r\n") && is_dir(a), "150% and -1%: ignored");
     // A new save with another mission (the game autosaved after a mission):
     // the same %, a new name; its progress.ini not written again.
     fake_container(game, kAuto, 8, now, L"(Autosave) The Next One: Part 2?");
-    call_category(kStory, 50.49f);
-    const std::wstring b = home + L"\\2 - The Next One Part 2 50%";
+    call_category(kStory, 12.49f);
+    const std::wstring b = home + L"\\2 - The Next One Part 2 12%";
     check(folder_comes(b, 3000) && !is_dir(a) && written_at(b + L"\\progress.ini") == before,
-          "a newer save of another mission: \"2 - The Next One Part 2 50%\" (no : or ? in a name)");
+          "a newer save of another mission: \"2 - The Next One Part 2 12%\" (no : or ? in a name)");
     // The story moves on.
     call_category(kStory, 51.0f);
     const std::wstring c = home + L"\\2 - The Next One Part 2 51%";

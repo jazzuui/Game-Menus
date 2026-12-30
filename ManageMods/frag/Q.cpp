@@ -1,9 +1,10 @@
 namespace {
 
-// ------------------------------------------------- Save & Quit (3.2.0) ----
+// ----------------------------------------- Quit (3.2.0; Save & Quit) ----
 //
-// A second row in the pause menu, right below Manage Mods: "Save & Quit". It
-// saves the game where the player is, then closes the game. The game's
+// A second row in the pause menu, right below Manage Mods: "Quit" (named
+// "Save & Quit" until 3.7.0, as its popup's first button still is). It saves
+// the game where the player is, then closes the game. The game's
 // functions (natives) run on VISE's script tick only, and the game ticks no
 // script while the pause menu is up, so:
 //  - While the game runs, the tick reads a few times a second whether the
@@ -11,18 +12,19 @@ namespace {
 //    arrested, the police aren't after them, nobody is fighting them, no
 //    mission is on, no cutscene plays and no save is under way. The reading
 //    from just before the pause menu opened is the one the row goes by.
-//    (Whether the player has control isn't asked: in game, 2026-12-20,
+//    (Whether the player has control isn't asked: in the game
 //    PLAYER::IS_PLAYER_CONTROL_ON read "no control" all through free roam,
 //    and the game made its own autosave then.)
 //  - Picked when the game can't save, the row's popup says so and why, and
 //    what to do ("Move to a peaceful area to be able to save"), with Ok.
-//  - Picked when it can, the popup asks first: Save & Quit or Cancel. Save &
-//    Quit closes the pause menu: VODKA's Menu key (Esc) is pressed for the
-//    game. That needs the game's window in front (keys go to the window in
-//    front); when it isn't, or the pause menu stays, the popup asks for the
-//    pause menu to be closed, and B still cancels. Once the game runs again
-//    the tick reads once more and asks the game for its own free-roam save
-//    (MISC::_REQUEST_SCRIPT_SAVE, what its autosave asks for).
+//  - Picked when it can, the popup asks first: Save & Quit, Quit without
+//    saving or Cancel. Save & Quit closes the pause menu: VODKA's Menu key
+//    (Esc) is pressed for the game. That needs the game's window in front
+//    (keys go to the window in front); when it isn't, or the pause menu
+//    stays, the popup asks for the pause menu to be closed, and B still
+//    cancels. Once the game runs again the tick reads once more and asks the
+//    game for its own free-roam save (MISC::_REQUEST_SCRIPT_SAVE, what its
+//    autosave asks for).
 //  - The game closes once the save is on disk: a new version folder in the
 //    autosave's container (SARC0015~...) in VODKA's saves folder, its files
 //    the same size for a second. It closes the way its window's close button
@@ -32,20 +34,33 @@ namespace {
 //  - The game didn't take the save, can't save after all, or nothing reached
 //    the disk within 20 seconds of play: a note says so for a while at the top
 //    of the screen, and the game goes on.
-//  - Quit anyway: where the game can't save, the popup offers it beside Ok,
-//    saying "The game will not be saved."; after a try that didn't save, the
-//    next pick offers it beside Save & Quit and Cancel. It tells the game's
-//    window to close at once, from the pause menu: VODKA ends the game, and
-//    nothing is saved (seen in game, 2026-12-20: a close from the pause menu
-//    wrote no save). The popup stays up while the game ends; still there 10
-//    seconds on, it says the game didn't close, with Ok.
+//  - Quit without saving: between Save & Quit and Cancel, always (3.6.0;
+//    before, only after a try that didn't save). The autosaves the game made
+//    in this run are ignored (3.7.0): the next start goes on from the save
+//    from before them; the popup says which ("this run's autosaves", below).
+//    Then it tells the game's window to close at once, from the pause menu:
+//    VODKA ends the game, and nothing is saved (seen in the game: a
+//    close from the pause menu wrote no save). The popup stays up while the
+//    game ends; still there 10 seconds on, it says the game didn't close,
+//    with Ok.
+//  - Quit anyway: where the game can't save, beside Ok. It closes the game
+//    the same way and keeps the last autosave; when there are autosaves of
+//    this run to ignore, Quit without saving is there too. After a try that
+//    didn't save, it takes Cancel's place then (B still goes back).
 
-constexpr char kQuitLabel[] = "Save & Quit";
+constexpr char kQuitLabel[] = "Quit";
+constexpr char kQuitLabelBefore[] = "Save & Quit";   // up to 3.6.0, and where another plugin has a row "Quit"
+// What becomes of the autosaves, in the popup while the game closes:
+constexpr char kClosingKept[] = "The last autosave is kept.";
+constexpr char kClosingIgnored[] = "This run's autosaves are ignored.";
+constexpr char kClosingNextStart[] = "This run's autosaves couldn't be ignored yet. The next start tries again.";
+constexpr char kClosingNotIgnored[] = "This run's autosaves couldn't be ignored: the last one is kept.";
 constexpr double kQuitSaveWait = 20.0;      // seconds of play for the save to reach the disk
 constexpr double kQuitSteady = 1.0;         // the new save's files keep their size this long
 constexpr double kQuitNoteTime = 9.0;       // a "couldn't save" note stays this long
 constexpr double kQuitAskClose = 1.5;       // then the popup asks for the pause menu to be closed
-constexpr double kQuitCloseWait = 10.0;     // Quit anyway: the game is gone by then, or the popup says it isn't
+constexpr double kQuitByHand = 60.0;        // the note that asks for it, where no key can be pressed for it, stays that long (3.9.0)
+constexpr double kQuitCloseWait = 10.0;     // quitting without saving: the game is gone by then, or the popup says it isn't
 
 // What the tick read about the player, while the game ran.
 struct SaveCheck {
@@ -70,7 +85,7 @@ struct Refusal {
 std::optional<Refusal> save_refusal(const SaveCheck& c)
 {
     if (!c.have)
-        return Refusal{"Save & Quit hasn't seen the game play yet.", "Play a moment, then try again."};
+        return Refusal{"The game hasn't been running long enough yet.", "Play a moment, then try again."};
     if (!c.player)
         return Refusal{"The player isn't in the world yet.", "Wait until you can play, then try again."};
     if (c.dead)
@@ -105,14 +120,14 @@ std::string check_words(const SaveCheck& c)
 
 enum QuitStage {
     kQuitOff = 0,     // nothing up
-    kQuitAsk,         // the popup, in the pause menu: Save & Quit or Cancel
+    kQuitAsk,         // the popup, in the pause menu: Save & Quit, Quit without saving or Cancel
     kQuitRefused,     // the popup, in the pause menu: the game can't save now, Ok
     kQuitLeaving,     // closed: the pause menu gets its buttons once the keys are let go
     kQuitResuming,    // Save & Quit: the pause menu closes (its Menu key was pressed for the game)
     kQuitSaving,      // the game runs: the save was asked for, and is awaited on disk
     kQuitClosing,     // saved: the game closes
     kQuitFailed,      // not saved: a note says why a while; the game goes on
-    kQuitQuitting,    // Quit anyway: the game's window was told to close (no save)
+    kQuitQuitting,    // Quit without saving, Quit anyway: the game's window was told to close (no save)
 };
 
 const char* stage_name(QuitStage stage)
@@ -136,23 +151,32 @@ enum QuitDo {
     kQuitStay = 0,    // nothing more (a button highlighted, nothing)
     kQuitGoSave,      // Save & Quit pressed
     kQuitGoBack,      // back to the pause menu (Ok, Cancel, B; Menu too: the game closes its pause menu on it)
-    kQuitGoQuit,      // Quit anyway pressed: the game closes without saving
+    kQuitGoQuit,      // Quit anyway pressed: the game closes without saving, its last autosave stays
+    kQuitGoUnsaved,   // Quit without saving pressed: the same, but this run's autosaves are ignored (3.7.0)
 };
 
 struct QuitPopup {
     QuitStage stage = kQuitOff;
     int button = 0;                         // the highlighted one of quit_buttons()
     Refusal refusal;                        // kQuitRefused, kQuitFailed
-    std::string back_key = "Backspace";     // the keyboard's B, as the hints name it
-    bool pad = false;                       // a pad is what is used now: the hints name its buttons
+    std::string back_key = "Backspace";     // the keyboard's B, as the words name it
     std::string menu_key = "Esc";           // VODKA's Menu key, as the words name it (empty: none)
     double since = 0.0;                     // when the stage began (seconds())
     double until = 0.0;                     // kQuitFailed: when the note goes
     bool page = false;                      // the pause menu's commands come to the row (its page is active)
     bool menu_gone = false;                 // the game ran on: its pause menu is closed
-    bool tried = false;                     // a try didn't save: the question offers Quit anyway too
+    // kQuitResuming with no key for Menu that could be pressed for the player (a
+    // mod has it on the mouse, or only Esc, which goes back there; 3.9.0): the
+    // pause menu has its commands back, and a note at the top asks to close it.
+    bool by_hand = false;
+    bool tried = false;                     // a try didn't save: the question says so, and why
     std::string tried_why;                  // why that try didn't save
     bool close_failed = false;              // kQuitQuitting: the game didn't close (in time, or at all)
+    // What becomes of the saves (3.7.0; say_saves fills these in where it can tell more):
+    bool ignore = false;                    // there are autosaves of this run, and they can be ignored
+    std::string unsaved_does = "Closes the game now: anything since your last save is lost.";   // Quit without saving
+    std::string anyway_does;                // Quit anyway (empty: the game will not be saved)
+    std::string closing = "The game will not be saved.";   // while the game closes
 };
 
 // The popup's buttons, left to right.
@@ -160,17 +184,23 @@ enum QuitButton {
     kButtonSave = 0,      // Save & Quit
     kButtonCancel,        // back to the pause menu, nothing saved
     kButtonOk,            // back to the pause menu
-    kButtonQuitAnyway,    // closes the game without saving
+    kButtonQuitAnyway,    // closes the game without saving, where it can't save: the last autosave stays
+    kButtonQuitUnsaved,   // closes the game without saving (3.6.0): this run's autosaves are ignored (3.7.0)
 };
 
 std::vector<QuitButton> quit_buttons(const QuitPopup& q)
 {
     switch (q.stage) {
     case kQuitAsk:
-        if (q.tried)
-            return {kButtonSave, kButtonQuitAnyway, kButtonCancel};
-        return {kButtonSave, kButtonCancel};
-    case kQuitRefused: return {kButtonOk, kButtonQuitAnyway};
+        // It didn't save: Quit anyway is the way out that keeps the last
+        // autosave. (Cancel's place: B goes back.)
+        if (q.tried && q.ignore)
+            return {kButtonSave, kButtonQuitAnyway, kButtonQuitUnsaved};
+        return {kButtonSave, kButtonQuitUnsaved, kButtonCancel};
+    case kQuitRefused:
+        if (q.ignore)
+            return {kButtonOk, kButtonQuitAnyway, kButtonQuitUnsaved};
+        return {kButtonOk, kButtonQuitAnyway};
     case kQuitQuitting:
         if (q.close_failed)
             return {kButtonOk};
@@ -186,18 +216,23 @@ const char* quit_button_label(QuitButton b)
     case kButtonCancel: return "Cancel";
     case kButtonOk: return "Ok";
     case kButtonQuitAnyway: return "Quit anyway";
+    case kButtonQuitUnsaved: return "Quit without saving";
     }
     return "?";
 }
 
 // The words under the buttons, for the highlighted one.
-const char* quit_button_words(QuitButton b)
+std::string quit_button_words(const QuitPopup& q, QuitButton b)
 {
     switch (b) {
-    case kButtonSave: return "Closes the pause menu, saves the game, then closes it.";
-    case kButtonCancel: return "Goes back to the pause menu. Nothing is saved.";
+    case kButtonSave: return "Saves where you are, then closes the game.";
+    case kButtonCancel: return "Goes back to the pause menu.";
     case kButtonOk: return "Goes back to the pause menu.";
-    case kButtonQuitAnyway: return "Closes the game now. The game will not be saved.";
+    case kButtonQuitAnyway:
+    case kButtonQuitUnsaved: {
+        const std::string& does = b == kButtonQuitAnyway ? q.anyway_does : q.unsaved_does;
+        return does.empty() ? std::string("Closes the game now. The game will not be saved.") : does;
+    }
     }
     return "";
 }
@@ -208,7 +243,7 @@ QuitDo quit_act(QuitPopup& q, Act act)
     case kQuitAsk:
     case kQuitRefused:
     case kQuitQuitting: {
-        // Closing the game (Quit anyway): nothing to press until it says it didn't close.
+        // Closing the game (no save): nothing to press until it says it didn't close.
         const std::vector<QuitButton> buttons = quit_buttons(q);
         if (buttons.empty())
             return kQuitStay;
@@ -223,6 +258,7 @@ QuitDo quit_act(QuitPopup& q, Act act)
             switch (buttons[static_cast<std::size_t>(q.button)]) {
             case kButtonSave: return kQuitGoSave;
             case kButtonQuitAnyway: return kQuitGoQuit;
+            case kButtonQuitUnsaved: return kQuitGoUnsaved;
             default: return kQuitGoBack;
             }
         case kBack:
@@ -238,207 +274,105 @@ QuitDo quit_act(QuitPopup& q, Act act)
 }
 
 // Where the popup's parts went: the mouse finds what it points at by them.
-struct QuitLayout {
-    double scale = 1.0;
-    Box window;                                     // the popup, or the note at the top
-    std::vector<Box> buttons;                       // the popup's buttons
-    std::vector<std::pair<Box, int>> hint_boxes;    // each hint, and the Act it stands for (-1: none)
-};
+// (`window`: the popup, or the note at the top.)
+using QuitLayout = Asked;
 
 // The popup over the pause menu (dimmed), in the look of the page's question
 // on the way out; or, while the game runs, a note at the top of the screen.
 QuitLayout draw_quit(const Painter& paint, float W, float H, const QuitPopup& q, double now)
 {
-    QuitLayout L;
-    const double s = std::min(W / 1920.0, H / 1080.0);
-    const double ox = (W - 1920.0 * s) / 2.0, oy = (H - 1080.0 * s) / 2.0;
-    L.scale = s;
-    const auto X = [&](double v) { return ox + v * s; };
-    const auto Y = [&](double v) { return oy + v * s; };
-    const auto px = [&](double v) { return static_cast<float>(v * s); };
-    const auto box = [&](double x, double y, double w, double h) { return Box{X(x), Y(y), w * s, h * s}; };
-    const auto width_of = [&](const std::string& t, double size, int32_t weight) {
-        float w = 0.0f, h = 0.0f;
-        paint.measure(t, px(size), weight, w, h);
-        return static_cast<double>(w) / s;
-    };
-    const auto words = [&](double x, double cap_top, const std::string& t, double size, int32_t weight, Rgba c) {
-        paint.text(X(x), Y(cap_top - 0.285 * size), t, px(size), weight, c);
-    };
-    const auto lines_of = [&](double x, double cap_top, const std::string& t, double size, int32_t weight,
-                              double width, int max_lines, double pitch, Rgba c) {
-        const auto lines = wrap(paint, t, px(size), weight, width * s, max_lines);
-        for (std::size_t i = 0; i < lines.size(); ++i)
-            words(x, cap_top + pitch * static_cast<double>(i), lines[i], size, weight, c);
-        return cap_top + pitch * static_cast<double>(lines.size());
-    };
-    const auto rule = [&](double x, double y, double solid, double fade) {
-        paint.fill(box(x, y, solid, 2), kPink, 0.0f);
-        const int steps = 32;
-        for (int i = 0; i < steps; ++i) {
-            const double a = 1.0 - (i + 0.5) / steps;
-            paint.fill({X(x + solid + fade * i / steps), Y(y), fade / steps * s + 0.5, 2 * s},
-                       alpha(kPink, static_cast<float>(a)), 0.0f);
-        }
-    };
-    const auto button = [&](double x, double y, double w, double h, const std::string& label, bool lit) {
-        const Box b = box(x, y, w, h);
-        if (lit)
-            paint.fill(b, kText, static_cast<float>(6 * s));
-        else
-            paint.outline(b, alpha(kText, 0.7f), static_cast<float>(6 * s), static_cast<float>(std::max(1.0, 1.5 * s)));
-        const double lw = width_of(label, 30, VISE_TEXT_WEIGHT_SEMIBOLD);
-        words(x + (w - lw) / 2, y + (h - 0.526 * 30) / 2, label, 30, VISE_TEXT_WEIGHT_SEMIBOLD, lit ? kInk : kText);
-        return b;
-    };
-    const Box screen{0.0, 0.0, W, H};
-
-    if (q.stage == kQuitAsk || q.stage == kQuitRefused || q.stage == kQuitResuming || q.stage == kQuitQuitting) {
-        paint.fill(screen, {0.0f, 0.0f, 0.0f, 0.55f}, 0.0f);
-        const double qx0 = 510, qx1 = 1410, qy0 = 290, qy1 = 790;
-        L.window = box(qx0, qy0, qx1 - qx0, qy1 - qy0);
-        paint.fill(L.window, kSheet, static_cast<float>(10 * s));
-        paint.outline(L.window, alpha(kPink, 0.5f), static_cast<float>(10 * s), static_cast<float>(std::max(1.0, 2 * s)));
-        const double ix0 = 550, iw = qx1 - 40 - ix0;
-        const bool refused = q.stage == kQuitRefused;
+    const int32_t plain = VISE_TEXT_WEIGHT_REGULAR, strong = VISE_TEXT_WEIGHT_SEMIBOLD;
+    const bool by_hand = q.stage == kQuitResuming && q.by_hand;
+    if (!by_hand &&
+        (q.stage == kQuitAsk || q.stage == kQuitRefused || q.stage == kQuitResuming || q.stage == kQuitQuitting)) {
         const bool quitting = q.stage == kQuitQuitting;
-        words(ix0, 338,
-              refused               ? "CAN'T SAVE RIGHT NOW"
-              : quitting            ? "QUIT WITHOUT SAVING"
-              : q.stage == kQuitAsk ? "SAVE AND QUIT?"
-                                    : "SAVE AND QUIT",
-              40, VISE_TEXT_WEIGHT_BOLD, kText);
-        rule(ix0, 374, 235.5, 400);
-        double y = 412;
-        if (refused) {
-            y = lines_of(ix0, y, "The game is unable to save right now. " + q.refusal.why, 28, VISE_TEXT_WEIGHT_REGULAR,
-                         iw, 3, 38, kText);
-            lines_of(ix0, y + 6, q.refusal.what, 28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38, kPink);
-        } else if (q.stage == kQuitAsk) {
-            y = lines_of(ix0, y, "The game saves where you are now, then closes.", 28, VISE_TEXT_WEIGHT_REGULAR, iw, 2,
-                         38, kText);
-            if (q.tried)
-                lines_of(ix0, y + 6, "The last try didn't save. " + q.tried_why, 28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38,
-                         kPink);
-            else
-                lines_of(ix0, y + 6, "It closes once the save is on disk. That takes a few seconds.", 28,
-                         VISE_TEXT_WEIGHT_REGULAR, iw, 2, 38, alpha(kText, 0.7f));
+        std::string title = "QUIT THE GAME?";
+        std::vector<AskLine> body;
+        if (q.stage == kQuitRefused) {
+            title = "CAN'T SAVE RIGHT NOW";
+            body = {{q.refusal.why, plain, kText}, {q.refusal.what, strong, kPink}};
         } else if (quitting) {
-            y = lines_of(ix0, y, q.close_failed ? "The game didn't close." : "Closing the game\xE2\x80\xA6", 28,
-                         VISE_TEXT_WEIGHT_REGULAR, iw, 2, 38, kText);
-            lines_of(ix0, y + 6,
-                     q.close_failed ? "Close it yourself: Alt+F4, or its window's close button."
-                                    : "The game will not be saved.",
-                     28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38, kPink);
-        } else {
-            const bool late = now - q.since >= kQuitAskClose;
-            y = lines_of(ix0, y, late ? "The pause menu is still open." : "Closing the pause menu\xE2\x80\xA6", 28,
-                         VISE_TEXT_WEIGHT_REGULAR, iw, 2, 38, kText);
-            if (late)
-                lines_of(ix0, y + 6,
-                         q.pad || q.menu_key.empty()
-                             ? "Close the pause menu (Menu) to save and quit."
-                             : "Close the pause menu (" + q.menu_key + ") to save and quit.",
-                         28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38, kPink);
+            title = "QUIT WITHOUT SAVING";
+            body = {{q.close_failed ? "The game didn't close." : "Closing the game\xE2\x80\xA6", plain, kText},
+                    {q.close_failed ? std::string("Close it yourself: Alt+F4, or its window's close button.") : q.closing,
+                     strong, kPink}};
+        } else if (q.stage == kQuitResuming) {
+            title = "SAVE AND QUIT";
+            if (now - q.since >= kQuitAskClose)
+                body = {{"The pause menu is still open.", plain, kText},
+                        {"Close the pause menu (" + q.menu_key + ") to save and quit" +
+                             (q.back_key == q.menu_key ? std::string(".") : ", or go back with " + q.back_key + "."),
+                         strong, kPink, 3}};
+            else
+                body = {{"Closing the pause menu\xE2\x80\xA6", plain, kText}};
+        } else if (q.tried) {
+            body = {{"The last try didn't save. " + q.tried_why, strong, kPink}};
         }
-        const double bw = 250, bh = 58, gap = 25, by = 600;
         const std::vector<QuitButton> buttons = quit_buttons(q);
-        const int lit_at = buttons.empty() ? -1 : std::clamp(q.button, 0, static_cast<int>(buttons.size()) - 1);
-        for (std::size_t j = 0; j < buttons.size(); ++j)
-            L.buttons.push_back(button(ix0 + 10 + static_cast<double>(j) * (bw + gap), by, bw, bh,
-                                       quit_button_label(buttons[j]), static_cast<int>(j) == lit_at));
-        if (lit_at >= 0) {
-            // What the highlighted button does; Quit anyway's in pink: the game will not be saved.
-            const QuitButton b = buttons[static_cast<std::size_t>(lit_at)];
-            const bool warn = b == kButtonQuitAnyway;
-            lines_of(ix0, 690, quit_button_words(b), 26, warn ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR, iw,
-                     1, 34, warn ? kPink : alpha(kText, 0.75f));
+        std::vector<std::string> labels;
+        std::vector<AskLine> under;
+        for (const QuitButton b : buttons) {
+            // What it does; in pink where the game isn't saved.
+            const bool warn = b == kButtonQuitAnyway || b == kButtonQuitUnsaved;
+            labels.push_back(quit_button_label(b));
+            under.push_back({quit_button_words(q, b), warn ? strong : plain, warn ? kPink : alpha(kText, 0.75f), 3});
         }
-        // The button hints, at the foot of the popup, right to left.
-        struct Hint {
-            std::string keys, what;
-            int act;
-        };
-        const std::string back = q.pad ? std::string("B") : q.back_key;
-        const std::string accept = q.pad ? "A" : "Enter";
-        std::vector<Hint> hints;
-        if (buttons.size() > 1)
-            hints = {{"Left / Right", "Choose", -1}, {accept, "Press", kAccept}, {back, "Back", kBack}};
-        else if (buttons.size() == 1)
-            hints = {{accept, "Ok", kAccept}, {back, "Back", kBack}};
-        else if (!quitting)
-            hints = {{back, "Cancel", kBack}};
-        const double hint_cap = 748, button_size = 23, word_size = 25;
-        double right = qx1 - 30;
-        for (auto it = hints.rbegin(); it != hints.rend(); ++it) {
-            const double ww = width_of(it->what, word_size, VISE_TEXT_WEIGHT_REGULAR);
-            words(right - ww, hint_cap, it->what, word_size, VISE_TEXT_WEIGHT_REGULAR, kText);
-            const double kw = width_of(it->keys, button_size, VISE_TEXT_WEIGHT_SEMIBOLD);
-            const double cap_w = kw + 16, cap_x = right - ww - 10 - cap_w;
-            paint.outline(box(cap_x, hint_cap - 10, cap_w, 34), alpha(kText, 0.75f), static_cast<float>(5 * s),
-                          static_cast<float>(std::max(1.0, 1.5 * s)));
-            words(cap_x + 8, hint_cap, it->keys, button_size, VISE_TEXT_WEIGHT_SEMIBOLD, kText);
-            L.hint_boxes.insert(L.hint_boxes.begin(), {box(cap_x - 6, hint_cap - 16, right - cap_x + 12, 46), it->act});
-            right = cap_x - 28;
-        }
-        return L;
+        return draw_question(paint, W, H, title, body, labels, q.button, under);
     }
 
-    if (q.stage == kQuitSaving || q.stage == kQuitClosing || q.stage == kQuitFailed) {
-        // A note at the top of the screen: the game runs under it.
-        const double nx0 = 560, nx1 = 1360, ny0 = 56, ix0 = 600, iw = nx1 - 40 - ix0;
-        const bool failed = q.stage == kQuitFailed;
-        const std::string body = failed ? "The game is unable to save right now. " + q.refusal.why
-                                        : q.stage == kQuitSaving ? "The game closes once the save is on disk."
-                                                                 : "Closing the game\xE2\x80\xA6";
-        const auto body_lines = wrap(paint, body, px(26), VISE_TEXT_WEIGHT_REGULAR, iw * s, 3);
-        const auto what_lines = failed ? wrap(paint, q.refusal.what, px(26), VISE_TEXT_WEIGHT_SEMIBOLD, iw * s, 2)
-                                       : std::vector<std::string>{};
-        // "The game stays open." on a line of its own, then how to quit
-        // without saving (so "Save & Quit" isn't split by the wrap).
-        std::vector<std::string> tail_lines;
+    QuitLayout L;
+    if (by_hand || q.stage == kQuitSaving || q.stage == kQuitClosing || q.stage == kQuitFailed) {
+        // A note at the top of the screen: the game runs under it (or its pause menu, `by_hand`).
+        const double s = L.scale = ask_scale(W, H);
+        const double wide = 560, pad = 26, in = wide - 2 * pad, size = 21, pitch = 28, title_size = 26;
+        const double x0 = std::round((W - wide * s) / 2.0), y0 = std::round(44 * s);
+        const auto px = [&](double v) { return static_cast<float>(v * s); };
+        const auto words = [&](double x, double cap_top, const std::string& t, double big, int32_t weight, Rgba c) {
+            paint.text(x0 + x * s, y0 + (cap_top - 0.285 * big) * s, t, px(big), weight, c);
+        };
+        const bool failed = q.stage == kQuitFailed, saving = q.stage == kQuitSaving;
+        std::vector<AskLine> body;
         if (failed) {
-            tail_lines = wrap(paint, "The game stays open.", px(26), VISE_TEXT_WEIGHT_REGULAR, iw * s, 1);
-            for (const std::string& line : wrap(paint, "To quit without saving, pick Save & Quit again.", px(26),
-                                                VISE_TEXT_WEIGHT_REGULAR, iw * s, 2))
-                tail_lines.push_back(line);
+            body = {{q.refusal.why, plain, kText, 3}, {q.refusal.what, strong, kPink},
+                    {"The game stays open. To quit without saving, pick Quit again.", plain, alpha(kText, 0.7f)}};
+        } else if (by_hand) {
+            body = {{"Close the pause menu: the game is saved then, and closes. To stay, pick Quit again and then Cancel.",
+                     plain, kText, 3}};
+        } else {
+            body = {{saving ? "The game closes once the save is on disk." : "Closing the game\xE2\x80\xA6", plain,
+                     alpha(kText, 0.8f)}};
         }
-        double h = 40 + 34 + 26 + 34.0 * static_cast<double>(body_lines.size());
-        if (failed)
-            h += 34.0 * static_cast<double>(what_lines.size()) + 6 + 34.0 * static_cast<double>(tail_lines.size());
-        if (q.stage == kQuitSaving)
-            h += 30;
-        h += 26;
-        L.window = box(nx0, ny0, nx1 - nx0, h);
-        paint.fill(L.window, kSheet, static_cast<float>(10 * s));
-        paint.outline(L.window, alpha(kPink, 0.5f), static_cast<float>(10 * s), static_cast<float>(std::max(1.0, 2 * s)));
-        words(ix0, ny0 + 40, failed ? "COULDN'T SAVE" : q.stage == kQuitSaving ? "SAVING THE GAME" : "SAVED", 34,
+        std::vector<std::vector<std::string>> said;
+        double y = 57;
+        for (const AskLine& l : body) {
+            said.push_back(wrap(paint, l.text, px(size), l.weight, in * s, l.most));
+            y += pitch * static_cast<double>(said.back().size()) + 3;
+        }
+        const double rail = y - 3 - 4, high = saving ? rail + 3 + 21 : rail + 13;
+        L.window = {x0, y0, wide * s, high * s};
+        paint.fill(L.window, kSheet, px(8));
+        paint.outline(L.window, alpha(kPink, 0.5f), px(8), static_cast<float>(std::max(1.0, 1.5 * s)));
+        words(pad, 24, failed ? "COULDN'T SAVE" : by_hand ? "SAVE AND QUIT" : saving ? "SAVING THE GAME" : "SAVED", title_size,
               VISE_TEXT_WEIGHT_BOLD, kText);
-        double y = ny0 + 40 + 34 + 26;
-        for (const std::string& line : body_lines) {
-            words(ix0, y, line, 26, VISE_TEXT_WEIGHT_REGULAR, alpha(kText, failed ? 1.0f : 0.8f));
-            y += 34;
-        }
-        if (failed) {
-            y += 6;
-            for (const std::string& line : what_lines) {
-                words(ix0, y, line, 26, VISE_TEXT_WEIGHT_SEMIBOLD, kPink);
-                y += 34;
+        y = 57;
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            for (const std::string& line : said[i]) {
+                words(pad, y, line, size, body[i].weight, body[i].colour);
+                y += pitch;
             }
-            for (const std::string& line : tail_lines) {
-                words(ix0, y, line, 26, VISE_TEXT_WEIGHT_REGULAR, alpha(kText, 0.7f));
-                y += 34;
-            }
+            y += 3;
         }
-        if (q.stage == kQuitSaving) {
+        if (saving) {
             // A pink stretch going along a rail while it waits.
-            const double rx = ix0, rw = iw, ry = y + 4;
-            paint.fill(box(rx, ry, rw, 4), alpha(kText, 0.15f), static_cast<float>(2 * s));
+            const auto stretch = [&](double x, double w, Rgba c) {
+                paint.fill({x0 + (pad + x) * s, y0 + rail * s, w * s, 3 * s}, c, px(1.5));
+            };
+            stretch(0, in, alpha(kText, 0.15f));
             const double run = std::fmod(std::max(0.0, now - q.since), 1.6) / 1.6;
-            const double seg = rw * 0.28, at = -seg + (rw + seg) * run;
-            const double a = std::max(0.0, at), b = std::min(rw, at + seg);
+            const double seg = in * 0.28, at = -seg + (in + seg) * run;
+            const double a = std::max(0.0, at), b = std::min(in, at + seg);
             if (b > a)
-                paint.fill(box(rx + a, ry, b - a, 4), kPink, static_cast<float>(2 * s));
+                stretch(a, b - a, kPink);
         }
     }
     return L;
@@ -455,15 +389,11 @@ void quit_hover(QuitPopup& q, const QuitLayout& L, double x, double y)
 }
 
 // A click on the popup: the right button is B; the left one presses the
-// button or hint it points at.
+// button it points at.
 QuitDo quit_click(QuitPopup& q, const QuitLayout& L, double x, double y, bool right_button)
 {
     if (right_button)
         return quit_act(q, kBack);
-    for (const auto& [b, act] : L.hint_boxes) {
-        if (act >= 0 && hit(b, x, y))
-            return quit_act(q, static_cast<Act>(act));
-    }
     const std::size_t n = std::min(L.buttons.size(), quit_buttons(q).size());
     for (std::size_t j = 0; j < n; ++j) {
         if (hit(L.buttons[j], x, y)) {
@@ -474,8 +404,9 @@ QuitDo quit_click(QuitPopup& q, const QuitLayout& L, double x, double y, bool ri
     return kQuitStay;
 }
 
-// VODKA's key for the pad's Menu button (bindings.ini's Menu: Esc). Without
-// a bindings.ini read, VODKA's own default, Esc; 0: it has none.
+// VODKA's key for the Menu button (bindings.ini's Menu: Esc), or that of a mod
+// in its place (3.9.0). Without a bindings.ini read, VODKA's own default, Esc;
+// 0: it has none.
 uint32_t vodka_menu_key(const std::vector<Control>& controls)
 {
     if (controls.empty())
@@ -523,10 +454,23 @@ std::vector<std::wstring> subfolders(const std::wstring& folder, unsigned long l
 }
 
 // VODKA's saves folders: <data>\<title>\saves, the data folder being
-// LARP_DATA_DIR, else %LOCALAPPDATA%\larp\data.
+// LARP_DATA_DIR, else a "data" folder beside vodka.exe (a portable VODKA's;
+// not inside VODKA's sources, a .larp-root file at their top), else
+// %LOCALAPPDATA%\larp\data (larp-core config.rs).
 std::vector<std::wstring> saves_folders()
 {
     std::wstring data = env_var(L"LARP_DATA_DIR");
+    if (data.empty()) {
+        std::wstring exe(32768, L'\0');
+        exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+        const std::wstring beside = parent(exe) + L"\\data";
+        const DWORD a = GetFileAttributesW(beside.c_str());
+        bool ours = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+        for (std::wstring up = parent(exe); ours && !up.empty(); up = parent(up))
+            ours = !path_exists(up + L"\\.larp-root");
+        if (ours)
+            data = beside;
+    }
     if (data.empty()) {
         const auto local = env_var(L"LOCALAPPDATA");
         if (local.empty())
@@ -545,7 +489,7 @@ std::vector<std::wstring> saves_folders()
     return out;
 }
 
-// "v3011": 3011; 0: not a version folder.
+// "v1211": 1211; 0: not a version folder.
 unsigned long version_of(const std::wstring& name)
 {
     if (name.size() < 2 || name.size() > 10 || (name[0] != L'v' && name[0] != L'V'))
@@ -559,12 +503,19 @@ unsigned long version_of(const std::wstring& name)
     return n;
 }
 
+// The autosave's container, by its name (SARC0000 to SARC0014 are the saves
+// made by hand; <container>.gone is one VODKA has deleted).
+bool autosave_name(const std::wstring& name)
+{
+    return (upper(name.substr(0, 9)) == L"SARC0015~" && name.find(L'.') == std::wstring::npos) ||
+           upper(name) == L"SARC0015";
+}
+
 void find_autosaves(const std::wstring& folder, int depth, std::vector<AutosaveBox>& out)
 {
     for (const std::wstring& name : subfolders(folder)) {
         const std::wstring path = folder + L"\\" + name;
-        const std::wstring head = upper(name.substr(0, std::min<std::size_t>(name.size(), 9)));
-        if (head == L"SARC0015~" || upper(name) == L"SARC0015") {
+        if (autosave_name(name)) {
             AutosaveBox box;
             box.path = path;
             for (const std::wstring& v : subfolders(path)) {

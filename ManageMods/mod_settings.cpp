@@ -5523,7 +5523,7 @@ int wmain(int argc, wchar_t** argv)
 
     // --- Street Scene (2.1.0): its settings here once its phone app is gone ---
     const std::string street_kept =
-        "{\"set_accept\":2,\"set_cops\":3,\"set_rivals\":3,\"set_rubber\":false,\"set_sound\":3,\"set_spots\":1}";
+        "{\"set_accept\":3,\"set_cops\":2,\"set_rivals\":2,\"set_rubber\":false,\"set_sound\":4,\"set_spots\":3}";
     const std::wstring st_runner = root + L"\\runner2", st_json = st_runner + L"\\scripts\\.data\\street_scene_settings.json";
     for (const std::wstring& f : {st_runner, st_runner + L"\\plugins", st_runner + L"\\scripts",
                                   st_runner + L"\\scripts\\.data"})
@@ -5562,7 +5562,7 @@ int wmain(int argc, wchar_t** argv)
                   !json_members("{\"a\":1} x") && !json_members("{\"a\" 1}") && !json_members("{\"a\":\"open}") &&
                   !json_members("{\"a\":[1}") && json_members("{}") && json_members(" {} ")->empty(),
               "JSON: what isn't one object is refused");
-        check(street_payload(street_kept) == "{\"spots\":1,\"rivals\":3,\"accept\":2,\"cops\":3,\"rubber\":false,\"sound\":3}",
+        check(street_payload(street_kept) == "{\"spots\":3,\"rivals\":2,\"accept\":3,\"cops\":2,\"rubber\":false,\"sound\":4}",
               "Street Scene: its race script's settings event, from the file");
         check(street_payload("") == "{\"spots\":3,\"rivals\":3,\"accept\":2,\"cops\":3,\"rubber\":true,\"sound\":3}" &&
                   street_payload("not json") == street_payload("") &&
@@ -5594,8 +5594,8 @@ int wmain(int argc, wchar_t** argv)
                           (r.text.empty() ? "" : "=" + utf8(r.text));
             std::printf("  street scene: %s\n", labels.c_str());
             check(labels == "Street Rep#|Rep=Rookie  (120)|Next=Street at 200|Race#|Call for a Race|Race Spots#|"
-                            "Race Spots=Off|Rivals=Up to 3|Racing#|Drivers Accept=Sometimes|Cops=Normal|"
-                            "Rubber Banding=0|Sounds=Normal|How To Race#|Honk Races|Race Spots|Car Meets",
+                            "Race Spots=Normal|Rivals=Up to 2|Racing#|Drivers Accept=Often|Cops=Low|"
+                            "Rubber Banding=0|Sounds=Loud|How To Race#|Honk Races|Race Spots|Car Meets",
                   "Street Scene's rows: its rep, Call for a Race, its settings as the file has them, how to race");
             sp.in_rows = false;
             sp.mod = 0;
@@ -5613,12 +5613,12 @@ int wmain(int argc, wchar_t** argv)
         sp.row = row_index(sp.mods[0], L"set_spots");
         page_act(sp, kRight, st_env, t);
         check(read_file(st_json).value_or("") ==
-                  "{\"set_accept\":2,\"set_cops\":3,\"set_rivals\":3,\"set_rubber\":false,\"set_sound\":3,\"set_spots\":2}",
-              "Race Spots to Rare: its number in the file, the rest as it was");
+                  "{\"set_accept\":3,\"set_cops\":2,\"set_rivals\":2,\"set_rubber\":false,\"set_sound\":4,\"set_spots\":4}",
+              "Race Spots to Often: its number in the file, the rest as it was");
         check(sent.size() == 1 && sent[0].first == "street_race:settings" &&
-                  sent[0].second == "{\"spots\":2,\"rivals\":3,\"accept\":2,\"cops\":3,\"rubber\":false,\"sound\":3}",
+                  sent[0].second == "{\"spots\":4,\"rivals\":2,\"accept\":3,\"cops\":2,\"rubber\":false,\"sound\":4}",
               "the change goes to the race script");
-        check(sp.status == "Race Spots is now Rare. Street Scene takes it when you're back in the game." &&
+        check(sp.status == "Race Spots is now Often. Street Scene takes it when you're back in the game." &&
                   sp.tone == kGood && sp.mods[0].rows.back().kind == Row::kUndo,
               "the page says so, and Undo changes is there");
         sp.row = row_index(sp.mods[0], L"set_rubber");
@@ -5638,7 +5638,7 @@ int wmain(int argc, wchar_t** argv)
         check(read_file(st_json).value_or("") == street_kept && sent.size() == 4 &&
                   sent[3].first == "street_race:settings" && sent[3].second == street_payload(street_kept),
               "Undo changes: the file as it was, and the race script gets it");
-        check(row_named(sp.mods[0], L"set_spots")->text == L"Off" && row_named(sp.mods[0], L"set_rubber")->text == L"0" &&
+        check(row_named(sp.mods[0], L"set_spots")->text == L"Normal" && row_named(sp.mods[0], L"set_rubber")->text == L"0" &&
                   sp.status.find("Street Scene takes it when you're back in the game.") != std::string::npos,
               "and the rows show it");
 
@@ -6006,7 +6006,7 @@ int wmain(int argc, wchar_t** argv)
         street.row = row_index(street_mod, L"call");
         paint_one(street, 1920, 1080, L"street_call", true);
         street.row = row_index(street_mod, L"set_spots");
-        say(street, "Race Spots is now Off. Street Scene takes it when you're back in the game.", kGood);
+        say(street, "Race Spots is now Often. Street Scene takes it when you're back in the game.", kGood);
         paint_one(street, 1920, 1080, L"street_changed", true);
         street.status.clear();
         street.row = static_cast<int>(street_mod.rows.size()) - 2;

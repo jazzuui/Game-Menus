@@ -1,6 +1,5 @@
-// Start Menu 1.4.0: a VODKA mod. A Start game / Saves / Settings / Manage
-// Mods / Quit menu under the game's logo, in place of the game's start
-// screen.
+// Start Menu 1.8.0: a VODKA mod. A Start game / Saves / Settings / Mods /
+// Quit menu under the game's logo, in place of the game's start screen.
 //
 // What it does
 //   VODKA starts the game on its start screen (-skipToIIS): a navy screen
@@ -12,11 +11,13 @@
 //   it, no logo), the logo and the rows together in the window's middle:
 //     Start game   starts the game: once the start screen is up, the mod
 //                  presses A for the game (Enter, which VODKA's bindings.ini
-//                  binds to A; A on the controller the menu was used with),
-//                  shows "Loading" meanwhile and steps aside when the
-//                  game's loading screen comes. Under it: the playthrough
+//                  binds to A), shows "Loading" meanwhile and steps aside
+//                  when the game's loading screen comes. While VODKA's
+//                  shader progress is up it waits, so the game starts with
+//                  its pipelines made; Esc goes back to the menu
+//                  meanwhile. Under it: the playthrough
 //                  it goes on with, its newest save's mission and its story
-//                  % ("Playthrough 1  ·  First Impressions  ·  50%").
+//                  % ("Playthrough 1  ·  A Quiet Beginning  ·  12%").
 //     Saves        the playthroughs: each a story of its own, with its own
 //                  story saves (autosave and manual saves), its name (F2
 //                  renames it), story %, newest save and when. One picked
@@ -27,24 +28,28 @@
 //                  in a slightly smaller type than the menu's; its keys at
 //                  the bottom right, each in a small box.
 //     Settings     nothing yet (a place for the game's settings later).
-//     Manage Mods  opens Manage Mods' page in the menu, in the menu's look,
+//     Mods         opens Manage Mods' page in the menu, in the menu's look,
 //                  to turn mods on or off and change their settings before
 //                  the game loads; its Save & Restart closes the game and
 //                  Manage Mods starts it again with the changes. Only with
 //                  Manage Mods 3.4.0 or later (a VISE plugin); without it
-//                  the row isn't there.
+//                  the row isn't there. (Called Manage Mods up to 1.7.0; the
+//                  row in the pause menu is "Mods" too from Manage Mods
+//                  3.10.0 on.)
 //     Quit         closes the game without starting it, as closing its
 //                  window does.
 //   Keys: Up/Down or W/S move; Enter, Space or Shift picks; Esc goes back
-//   from the Saves page; Alt+F4 quits.
-//   The mouse: point and click. An Xbox controller: the D-pad or the left
-//   stick, A or Start.
-//   VODKA's version shows small at the top right ("VODKA 0.8.1", as
-//   VODKA's F10 menu names itself), read anew at every start.
+//   from the Saves page, and from Start game while it waits; Alt+F4 quits.
+//   The mouse: point and click. The menu is for the keyboard and the mouse: a
+//   controller does nothing in it (up to 1.5.1 one did), nor does it reach
+//   the game behind it.
+//   The port the game runs in shows small at the top right with its version
+//   ("VODKA CONTINUED 1.1.3", "VODKA 0.8.1"), read anew at every start.
 //   While the title's shaders are prepared, VODKA shows its progress at the
 //   top middle of the game's picture ("Loading shaders from the cache",
 //   "N of M pipelines ready" and a bar), where the menu would cover it: the
-//   menu shows that card in the same place until VODKA takes it away.
+//   menu shows that card in the same place until VODKA takes it away, and
+//   Start game waits for that.
 //
 // How
 //   A DLL in VODKA's mods folder (the one the launcher names in
@@ -67,34 +72,45 @@
 //     prompts at the bottom right, then the loading screen's artwork once A
 //     is pressed. Start game presses A only while that screen is up and a
 //     window of the game is in front: for 250 ms, VODKA sees the menu in
-//     front and Enter down (or A on that controller). Again after 4 s if the
+//     front and Enter down. Again after 4 s if the
 //     screen stays, 6 times at most. The menu steps aside once the screen
 //     has changed.
 //   - VODKA's shader progress card is found in the same pictures: a dark
 //     panel at the top middle on the game's flat black or navy. While it is
 //     there, the picture is taken every 0.25 s and the card copied into the
 //     menu, its rounded corners over the menu's picture.
+//   - Start game waits while that card is up: A is pressed once it has been
+//     gone for a second. VODKA takes it away when its startup queue has been
+//     empty for 3 s (larp-gpu pipeline/make.rs, progress). Only the progress
+//     is waited for, by its size: VODKA's warnings and its limiter bar come
+//     in the same place. One that looks the same for 3 minutes is stuck:
+//     Start game goes on without it.
 //   - Manage Mods' page: the menu finds ManageMods.asi's exports among the
 //     process's modules (ManageModsStartApi answering 1, and the rest). The
-//     page draws itself on the menu's picture and hears the menu's keys,
-//     mouse and controller while it is open, all on the menu's thread. On
+//     page draws itself on the menu's picture and hears the menu's keys
+//     and mouse while it is open (all its buttons: Manage Mods 3.9.0 and
+//     later), all on the menu's thread. On
 //     Save & Restart Manage Mods starts its helper, which waits for the game
 //     to end and starts it again; the menu closes the game as Quit does.
-//   - VODKA's version: vodka.exe has no version resource, and the launcher
-//     keeps no log of VODKA's. VODKA takes its version from its source,
-//     apps\larp\Cargo.toml ([package] version), and the launcher builds it
-//     in that checkout: vodka.exe is <checkout>\target\<profile>\. So the
-//     menu reads that file there, else the launcher's record beside it
-//     (.launcher-source, tag=v0.8.1); neither: no version shown.
+//   - The port's name and version: the program's own, where its version
+//     resource names them (Vodka Continued's: "Vodka Continued", "1.1.3").
+//     More than one port runs as vodka.exe, though, and that has none. But
+//     the launcher builds such a port in its source's folder: vodka.exe is
+//     <checkout>\target\<profile>\. So the name
+//     is that of the repository the checkout came from (.git\config, origin),
+//     else of the launcher's folder for the port (sources\vodka), else the
+//     program's own. The version is the source's, which the port itself
+//     shows: apps\larp\Cargo.toml ([package] version), else the launcher's
+//     record beside it (.launcher-source, tag=v0.8.1); neither: the name alone.
 //   - Playthroughs: see "playthroughs" below. The story % comes from Start
 //     Menu Progress (StartMenuProgress.asi, a VISE plugin, optional).
-//   - If the start screen doesn't come (within 10 minutes of Start game, or
-//     the game shows something else for a minute before it), the menu steps
-//     aside and the game is as it is without the mod.
+//   - If the start screen doesn't come (within 10 minutes of Start game, the
+//     time VODKA's progress is up not counted, or the game shows something
+//     else for a minute before it), the menu steps aside and the game is as
+//     it is without the mod.
 //   Limits: a PlayStation controller (VODKA reads it over HID) and every
 //   controller with SDL3.dll beside vodka.exe still reach the game while the
-//   menu is up, and the menu doesn't answer them. Mods that read keys
-//   themselves (VISE's) still see them.
+//   menu is up. Mods that read keys themselves (VISE's) still see them.
 //
 // StartMenu\StartMenu.log, beside the mod, says what happened.
 
@@ -141,7 +157,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "1.4.0";
+constexpr char kVersion[] = "1.8.0";
 constexpr wchar_t kWindowClass[] = L"StartMenuWindow";
 
 HMODULE g_module = nullptr;   // this DLL (the test program in tests)
@@ -228,7 +244,6 @@ using PadFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
 
 std::atomic<bool> g_holding{false};
 std::atomic<uint64_t> g_press_until{0};   // GetTickCount64: the press for the game lasts until then
-std::atomic<int> g_press_pad{-1};         // pressed with A on this Xbox controller (0-3), or -1: Enter
 std::atomic<uint32_t> g_pad_epoch{0};     // moves the packet numbers when the hold starts or ends
 std::atomic<HWND> g_elsewhere{nullptr};   // the window VODKA is told is in front
 std::atomic<KeyFn> g_key_was{nullptr};    // what the entries held before
@@ -273,7 +288,7 @@ HWND real_front()
 SHORT WINAPI held_key(int vk)
 {
     if (g_holding.load(std::memory_order_relaxed))
-        return vk == VK_RETURN && g_press_pad.load(std::memory_order_relaxed) < 0 && pressing() ? SHORT(-32768) : SHORT(0);
+        return vk == VK_RETURN && pressing() ? SHORT(-32768) : SHORT(0);
     KeyFn was = g_key_was.load(std::memory_order_relaxed);
     if (!was || was == &held_key)
         was = g_key_real;
@@ -290,6 +305,7 @@ HWND WINAPI held_front()
     return was && was != &held_front ? was() : nullptr;
 }
 
+// A controller: at rest while the menu is up.
 DWORD WINAPI held_pad(DWORD index, XINPUT_STATE* state)
 {
     const PadFn was = g_pad_was.load(std::memory_order_relaxed);
@@ -297,15 +313,10 @@ DWORD WINAPI held_pad(DWORD index, XINPUT_STATE* state)
         return ERROR_DEVICE_NOT_CONNECTED;
     const DWORD result = was(index, state);
     if (result == ERROR_SUCCESS && state) {
-        bool a = false;
-        if (g_holding.load(std::memory_order_relaxed)) {
-            a = int(index) == g_press_pad.load(std::memory_order_relaxed) && pressing();
+        if (g_holding.load(std::memory_order_relaxed))
             state->Gamepad = XINPUT_GAMEPAD{};
-            if (a)
-                state->Gamepad.wButtons = XINPUT_GAMEPAD_A;
-        }
         // A packet number of its own whenever the hold changes the answer.
-        state->dwPacketNumber += g_pad_epoch.load(std::memory_order_relaxed) * 2 + (a ? 1 : 0);
+        state->dwPacketNumber += g_pad_epoch.load(std::memory_order_relaxed);
     }
     return result;
 }
@@ -424,7 +435,6 @@ void let_go_input()
 {
     set_holding(false);
     g_press_until.store(0);
-    g_press_pad.store(-1);
     int back = 0, left = 0;
     for (const Slot& s : g_slots) {
         if (*s.at == s.ours && set_slot(s.at, s.was))
@@ -612,7 +622,20 @@ bool grab_screen(HWND window, Dib& dib, Screen* screen, Look* look)
 struct Card {
     int x = 0, y = 0, w = 0, h = 0;   // in the game's picture
     uint8_t bg[3] = {};               // the game's flat colour around it (b, g, r)
+    bool progress = false;            // VODKA's shader progress, not another notice of its
 };
+
+// Whether a notice of cw x ch at the top of a picture h high is VODKA's
+// shader progress: always 400 units across and at least 54 high (notice.rs,
+// progress). Its warnings come in the same place and are at least 600 across
+// (their icon, text and keys), its limiter bar is 38 high. A unit is 0.64
+// pixels at 720 lines and grows with them, but is never under 11 / 13.5 (fit.rs,
+// notice): the bounds take in a 720-line picture stretched to the window.
+bool is_progress(int cw, int ch, int h)
+{
+    const double k = std::max(h, 720) / 720.0;
+    return cw >= 388 * 0.64 * k && cw <= 412 * (11.0 / 13.5) * k && ch >= 51 * 0.64 * k;
+}
 
 // Within `most` of each other: the channels' differences summed.
 bool alike(const uint8_t* a, const uint8_t* b, int most = 6)
@@ -687,6 +710,7 @@ bool find_card(const uint8_t* bgra, int w, int h, size_t stride, Card* card)
     card->w = cw;
     card->h = ch;
     std::memcpy(card->bg, bg, 3);
+    card->progress = is_progress(cw, ch, h);
     return true;
 }
 
@@ -695,10 +719,10 @@ bool find_card(const uint8_t* bgra, int w, int h, size_t stride, Card* card)
 // the game's process.
 
 // The menu's rows, top to bottom: Start game, Saves (the playthroughs),
-// Settings (nothing yet: the user asked for the row, 2026-12-21), Manage
-// Mods (when Manage Mods can show its page here), Quit.
+// Settings (nothing yet: a place for this menu's own later), Mods (when
+// Manage Mods can show its page here), Quit.
 enum RowKind { kRowStart = 0, kRowSaves, kRowMods, kRowQuit, kRowSettings, kRowKinds };
-const wchar_t* const kLabels[kRowKinds] = {L"Start game", L"Saves", L"Manage Mods", L"Quit", L"Settings"};
+const wchar_t* const kLabels[kRowKinds] = {L"Start game", L"Saves", L"Mods", L"Quit", L"Settings"};
 
 // Under Start game: the playthrough Start game goes on with (or why it
 // couldn't, warn); empty: no line.
@@ -743,7 +767,7 @@ struct Art {
     int weight = FW_NORMAL;          // its weight
     int ascent = 0, cap = 0;         // its ascent and capitals' height, pixels
     int label_ws[kRowKinds] = {};    // each label's width, pixels
-    HFONT note_font = nullptr;       // VODKA's version at the top right
+    HFONT note_font = nullptr;       // the port and its version at the top right
     int note_px = 0;
     HFONT sub_font = nullptr;        // the line under Start game
     int sub_px = 0;
@@ -869,7 +893,7 @@ void choose_small_font(HFONT& font, int& font_px, int px, bool semi = false)
     DeleteDC(dc);
 }
 
-// The version's font: Bahnschrift, else Segoe UI, regular, px high.
+// The font of the port at the top right: Bahnschrift, else Segoe UI, regular, px high.
 void choose_note_font(Art& a, int px)
 {
     choose_small_font(a.note_font, a.note_px, px);
@@ -887,9 +911,7 @@ void choose_head_font(Art& a, int px)
 }
 
 // The Saves page's rows: the menu's own type, px high, with its ascent and
-// capitals' height. Smaller than the menu's (the user, 2026-12-21: "the
-// saves in the save menu seems to have bigger fonts than the buttons in
-// main menu").
+// capitals' height. A little smaller than the menu's.
 void choose_list_font(Art& a, int px)
 {
     if (a.list_font && a.list_px == px)
@@ -1048,10 +1070,9 @@ constexpr Vignette kVignettes[] = {
     {"medium", 0.80, 0.45, 1.30},
     {"strong", 1.00, 0.38, 1.22},
 };
-Vignette g_vignette = kVignettes[2];   // medium: the user's choice (2026-12-20)
-double g_light = 0.50;                 // the share of the picture's light kept, over all:
-                                       // the user's pick on the mirrored picture
-                                       // (2026-12-20; 0.66 at first, then 0.45, 0.55)
+Vignette g_vignette = kVignettes[2];   // medium
+double g_light = 0.50;                 // the share of the picture's light kept, over all
+                                       // (0.66 at first, then 0.45, 0.55)
 
 // How much of the picture's light is kept: 66% over all, down to 38% at the
 // left edge (where the menu is), a little less at the top and bottom; green
@@ -1228,18 +1249,17 @@ bool art_size(Art& a, int w, int h)
         darken(a.base);
     else
         plain_background(a.base);
-    // The type a little smaller than 1.3.0's (the user, 2026-12-21: "a bit
-    // too big"): 36 px at 1080p, was 42; the lines under it to match.
+    // The type a little smaller than 1.3.0's: 36 px at 1080p, was 42; the lines under it to match.
     choose_font(a, std::max(12, int(std::lround(36.0 * h / 1080.0))));
     choose_note_font(a, std::max(10, int(std::lround(19.0 * h / 1080.0))));
     choose_small_font(a.sub_font, a.sub_px, std::max(10, int(std::lround(20.0 * h / 1080.0))));
-    // The Saves page: its rows 32 px, a little smaller than the menu's 36
-    // (they looked bigger there), their second lines and "current" to match.
+    // The Saves page: its rows 32 px, a little smaller than the menu's 36,
+    // their second lines and "current" to match.
     choose_list_font(a, std::max(11, int(std::lround(32.0 * h / 1080.0))));
     choose_small_font(a.detail_font, a.detail_px, std::max(9, int(std::lround(18.0 * h / 1080.0))));
     choose_small_font(a.tag_font, a.tag_px, std::max(9, int(std::lround(16.0 * h / 1080.0))), true);
     choose_head_font(a, std::max(14, int(std::lround(48.0 * h / 1080.0))));
-    // The keys' hints, small (the user: "make them smaller").
+    // The keys' hints, small.
     choose_small_font(a.key_font, a.key_px, std::max(9, int(std::lround(15.0 * h / 1080.0))));
     size_logo(a, h);
     return true;
@@ -1341,14 +1361,15 @@ void bar(Dib& d, int x0, int y0, int x1, int y1, COLORREF colour)
 constexpr COLORREF kAccent = RGB(255, 158, 74);   // the picture's sun
 constexpr COLORREF kText = RGB(255, 255, 255);
 constexpr COLORREF kTextDim = RGB(166, 160, 172);
-constexpr COLORREF kNote = RGB(140, 134, 148);   // VODKA's version
+constexpr COLORREF kNote = RGB(140, 134, 148);   // the port and its version
 constexpr COLORREF kWarn = RGB(245, 126, 86);    // the picture's coral glow: something went wrong
 constexpr COLORREF kCurrent = RGB(245, 126, 86); // "current" on the Saves page
 constexpr COLORREF kSubLit = RGB(214, 206, 218); // a lit row's second line
 constexpr COLORREF kSelect = RGB(245, 126, 86);  // a name selected while renaming (Ctrl+A): the coral
 
-// VODKA's version ("0.8.1"), read at the start; empty: not known, not shown.
-std::wstring g_vodka_version;
+// The port the game runs in and its version ("VODKA 0.8.1"), read at the start;
+// empty: nothing shown.
+std::wstring g_port;
 
 // The highlighted row's bar, in the picture's colours (its wine #972c4d,
 // rose sky #c14551 and coral glow #f57e56): from the window's left edge, or
@@ -1372,9 +1393,9 @@ constexpr Highlight kHighlights[] = {
     {"before", false, 0, 0, 0, 0, 0},   // the earlier white band and orange mark
     // The shadows' plum and wine (darker than the sky), a coral glint below.
     {"deep", true, RGB(0x3d, 0x1a, 0x37), RGB(0x6b, 0x24, 0x43), 0.86, 110, 0, RGB(0xf5, 0x7e, 0x56), 2.5},
-    // D, redder in steps (the hue where the text ends: deep 334, plumwine
+    // deep, redder in steps (the hue where the text ends: deep 334, plumwine
     // 338, wine 342, crimson 349, red 354 degrees; the sky's rose is 354), as
-    // light as D. plumwine: halfway from deep to wine.
+    // light as it. plumwine: halfway from deep to wine.
     {"plumwine", true, RGB(0x3e, 0x1a, 0x32), RGB(0x6f, 0x23, 0x3e), 0.86, 110, 0, RGB(0xf5, 0x7e, 0x56), 2.5},
     {"wine", true, RGB(0x40, 0x1a, 0x2c), RGB(0x73, 0x22, 0x3a), 0.86, 110, 0, RGB(0xf5, 0x7e, 0x56), 2.5},
     {"crimson", true, RGB(0x42, 0x1a, 0x26), RGB(0x78, 0x24, 0x34), 0.86, 110, 0, RGB(0xf5, 0x7e, 0x56), 2.5},
@@ -1384,8 +1405,7 @@ constexpr bool same_name(const char* a, const char* b)
 {
     return *a == *b && (*a == 0 || same_name(a + 1, b + 1));
 }
-// deep (D, plum) on the darker background: the user's pick (2026-12-20),
-// over the redder steps, yellow and navy.
+// deep (plum), on the darker background.
 constexpr size_t kDefaultHighlight = 4;
 static_assert(same_name(kHighlights[kDefaultHighlight].name, "deep"), "the default highlight is deep (plum)");
 Highlight g_highlight = kHighlights[kDefaultHighlight];
@@ -1458,17 +1478,16 @@ void highlight_bar(Dib& d, const Layout& l, int cy, int text_w, const Highlight&
     highlight_box(d, l, y0, y0 + bh, text_w, hl);
 }
 
-// VODKA's version, small at the top right (the user moved it there from the
-// bottom right, 2026-12-21).
-void draw_version(Art& a, Dib& d, double s)
+// The running port and its version, small at the top right (at the bottom right
+// before 1.4.0; a fixed "VODKA" before 1.6.0).
+void draw_port(Art& a, Dib& d, double s)
 {
-    if (g_vodka_version.empty() || !a.note_font)
+    if (g_port.empty() || !a.note_font)
         return;
-    const std::wstring note = L"VODKA " + g_vodka_version;
     SelectObject(d.dc, a.note_font);
     SetTextColor(d.dc, kNote);
     SetTextAlign(d.dc, TA_RIGHT | TA_TOP | TA_NOUPDATECP);
-    TextOutW(d.dc, d.w - int(std::lround(40 * s)), int(std::lround(32 * s)), note.c_str(), int(note.size()));
+    TextOutW(d.dc, d.w - int(std::lround(40 * s)), int(std::lround(32 * s)), g_port.c_str(), int(g_port.size()));
 }
 
 void draw_menu(Art& a, const View& v)
@@ -1550,7 +1569,7 @@ void draw_menu(Art& a, const View& v)
         TextOutW(d.dc, l.left, y, g_line.c_str(), int(g_line.size()));
         SelectObject(d.dc, a.font);
     }
-    draw_version(a, d, l.s);
+    draw_port(a, d, l.s);
     SelectObject(d.dc, was);
     GdiFlush();
 }
@@ -1568,7 +1587,6 @@ struct SavesView {
     std::wstring edit;                   // what's typed
     bool caret = true;
     bool all = false;                    // the whole name selected (Ctrl+A)
-    bool pad = false;                    // hints with a controller's buttons
 };
 
 const wchar_t* const kNewLabel = L"New playthrough";
@@ -1674,9 +1692,7 @@ void arrow(HDC dc, int x, int y, int size, bool up, COLORREF colour)
 
 // How the pages show what the keys do: each key in a box, as Manage Mods'
 // page shows its keys, in the menu's grey; or not at all (tests only now).
-// The user, 2026-12-21: "The keybind hints looks alright, but make them
-// smaller and remove the black box behind, also move the keys in the main
-// menu to the right side": boxed, small, at the bottom right.
+// Boxed, small, at the bottom right.
 enum class Hints { Boxed, None };
 Hints g_hints = Hints::Boxed;
 
@@ -1740,8 +1756,8 @@ int cap_height(HDC dc)
 // The keys and what they do in a row ending at x = right, the boxes'
 // middle at y = mid (window pixels; sizes 1080p pixels times s): each key
 // in its box, what it does after it. The same numbers as Manage Mods' page
-// uses for its keys in the start menu (settled with its session,
-// 2026-12-21): boxes 28 high, 8 padding, corners 4, darkened 35% inside, a
+// uses for its keys in the start menu (the same in
+// both): boxes 28 high, 8 padding, corners 4, darkened 35% inside, a
 // line round(3s)/2 whole pixels (at least 1); key and word alike, 15 px;
 // 9 from a box to its word, 28 between pairs; the callers put the row's
 // end 40 in from the right and its middle 40 up from the bottom.
@@ -1832,8 +1848,7 @@ void draw_saves(Art& a, const SavesView& v)
     GdiFlush();
     HGDIOBJ was = SelectObject(d.dc, a.tag_font);
     SetBkMode(d.dc, TRANSPARENT);
-    // The heading: the page's title, bigger than its rows (the user: the
-    // small one "looks out of place since it's smaller than the saves").
+    // The heading: the page's title, bigger than its rows.
     SelectObject(d.dc, a.head_font ? a.head_font : a.font);
     SetTextColor(d.dc, kText);
     SetTextAlign(d.dc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
@@ -1886,13 +1901,12 @@ void draw_saves(Art& a, const SavesView& v)
         arrow(d.dc, arrow_x, pl.top[size_t(pl.last)] + pl.row_h / 2, arrow_size, false, kTextDim);
     // What the keys do, at the bottom right (as on Manage Mods' page).
     // The words with a capital, as Manage Mods' page writes its own.
-    const std::vector<KeyHint> hints = v.editing >= 0 ? (v.pad ? std::vector<KeyHint>{{L"A", L"Keep"}, {L"B", L"Cancel"}}
-                                                                : std::vector<KeyHint>{{L"Enter", L"Keep"}, {L"Esc", L"Cancel"}})
-                                       : v.pad ? std::vector<KeyHint>{{L"A", L"Pick"}, {L"B", L"Back"}}
-                                               : std::vector<KeyHint>{{L"Enter", L"Pick"}, {L"F2", L"Rename"}, {L"Esc", L"Back"}};
+    const std::vector<KeyHint> hints =
+        v.editing >= 0 ? std::vector<KeyHint>{{L"Enter", L"Keep"}, {L"Esc", L"Cancel"}}
+                       : std::vector<KeyHint>{{L"Enter", L"Pick"}, {L"F2", L"Rename"}, {L"Esc", L"Back"}};
     // The middle unrounded, as Manage Mods' page places it (its 1040 of 1080).
     draw_hints(a, d, pl.s, d.w - int(std::lround(40 * pl.s)), d.h - 40 * pl.s, hints);
-    draw_version(a, d, pl.s);
+    draw_port(a, d, pl.s);
     SelectObject(d.dc, was);
     GdiFlush();
 }
@@ -1908,16 +1922,25 @@ std::mutex g_card_mutex;
 CardShot g_card;
 UINT g_card_msg = 0;   // posted to the menu: the card has changed
 
-// The card's pixels from the game's picture (w x h), for the menu.
-void keep_card(const uint8_t* bgra, int w, int h, const Card& c)
+// The card's pixels from the game's picture (w x h), for the menu. Whether
+// it looks different from the one kept before (a digit, a bit of its bar).
+bool keep_card(const uint8_t* bgra, int w, int h, const Card& c)
 {
     std::lock_guard<std::mutex> lock(g_card_mutex);
+    const bool same_size = g_card.at.w == c.w && g_card.at.h == c.h;
     g_card.at = c;
     g_card.pic_w = w;
     g_card.pic_h = h;
     g_card.px.resize(size_t(c.w) * c.h * 4);
-    for (int y = 0; y < c.h; ++y)
-        std::memcpy(g_card.px.data() + size_t(y) * c.w * 4, bgra + (size_t(c.y + y) * w + c.x) * 4, size_t(c.w) * 4);
+    int different = 0;
+    for (int y = 0; y < c.h; ++y) {
+        const uint8_t* now = bgra + (size_t(c.y + y) * w + c.x) * 4;
+        uint8_t* kept = g_card.px.data() + size_t(y) * c.w * 4;
+        for (int x = 0; same_size && x < c.w; ++x)
+            different += alike(now + size_t(x) * 4, kept + size_t(x) * 4, 24) ? 0 : 1;
+        std::memcpy(kept, now, size_t(c.w) * 4);
+    }
+    return !same_size || different >= 3;
 }
 
 void drop_card()
@@ -1989,7 +2012,39 @@ UINT g_seen_msg = 0;   // the start screen is up for the first time
 std::atomic<bool> g_seen_start{false};
 enum Ended : WPARAM { kGaveUp = 0, kStarted = 1, kGone = 2 };
 
-std::atomic<bool> g_start_asked{false};
+// Start game asked for by the menu, then A pressed for the game by the
+// watcher. The menu can take it back only while A hasn't been pressed.
+enum StartState : int { kNotAsked = 0, kAsked, kPressed };
+std::atomic<int> g_start{kNotAsked};
+
+// Start game waits while VODKA's shader progress is up: while
+// they are built, the game can be very slow.
+uint64_t g_progress_gone_ms = 1000;      // out of the pictures this long: gone, not just missed in one
+uint64_t g_progress_stuck_ms = 180000;   // looking the same this long: stuck (VODKA's log says so after 30 s)
+uint64_t g_no_start_ms = 600000;         // no start screen this long after Start game: the menu steps aside
+
+// The progress over the watcher's pictures; times in GetTickCount64's ms.
+struct ProgressWait {
+    uint64_t seen = 0;    // when it was last in a picture; 0: never
+    uint64_t moved = 0;   // when it last looked different
+    int misses = 0;       // pictures in a row without it
+
+    bool gone(uint64_t now) const { return !seen || (misses >= 2 && now - seen >= g_progress_gone_ms); }
+    bool stuck(uint64_t now) const { return now - moved >= g_progress_stuck_ms; }
+    bool holds(uint64_t now) const { return !gone(now) && !stuck(now); }
+    void picture(uint64_t now, bool up, bool different)
+    {
+        if (!up) {
+            ++misses;
+            return;
+        }
+        if (different || gone(now))
+            moved = now;
+        seen = now;
+        misses = 0;
+    }
+};
+
 std::atomic<bool> g_watch_stop{false};
 HANDLE g_watch_wake = nullptr;
 HANDLE g_watch_thread = nullptr;
@@ -2022,6 +2077,8 @@ DWORD WINAPI watch_thread(void*)
     bool card_up = false;        // VODKA's card is in the menu
     int card_misses = 0, card_seen = 0;
     Card card_was;
+    ProgressWait progress;
+    uint64_t wait_from = 0;      // since when Start game waits for VODKA's progress; 0: it doesn't
     unsigned long long shots = 0;
     double shot_ms = 0, shot_most = 0;
     LARGE_INTEGER freq{};
@@ -2031,12 +2088,15 @@ DWORD WINAPI watch_thread(void*)
             PostMessageW(g_watch_reply, g_done_msg, why, 0);
     };
     while (!g_watch_stop.load()) {
-        const bool asked = g_start_asked.load();
+        const bool asked = g_start.load() != kNotAsked;
         WaitForSingleObject(g_watch_wake, asked || card_up ? 250 : (seen_start ? 1000 : 500));
         if (g_watch_stop.load())
             break;
         const uint64_t now = GetTickCount64();
-        if (g_start_asked.load() && !asked_at) {
+        if (g_start.load() == kNotAsked) {   // or taken back: Esc while it waits, or the game is being closed
+            asked_at = 0;
+            wait_from = 0;
+        } else if (!asked_at) {
             asked_at = now;
             gone = 0;
             gone_since = 0;
@@ -2065,6 +2125,8 @@ DWORD WINAPI watch_thread(void*)
                 fail_since = now;
                 log_line("the game window's picture can't be taken (error %lu)", GetLastError());
             }
+            if (!ours_in_front())
+                fail_since = now;   // nobody at the game (a locked PC): the 10 s count once it is in front again
             if (asked_at && now - fail_since >= 10000) {
                 log_line("no picture of the game window for 10 s: the menu steps aside");
                 end(kGaveUp);
@@ -2083,8 +2145,10 @@ DWORD WINAPI watch_thread(void*)
         // VODKA's shader progress card, into the menu; gone after 2 pictures
         // without it.
         Card card;
-        if (find_card(dib.bits, dib.w, dib.h, size_t(dib.w) * 4, &card)) {
-            keep_card(dib.bits, dib.w, dib.h, card);
+        const bool found = find_card(dib.bits, dib.w, dib.h, size_t(dib.w) * 4, &card);
+        const bool different = found && keep_card(dib.bits, dib.w, dib.h, card);
+        progress.picture(now, found && card.progress, different);
+        if (found) {
             if (!card_up)
                 log_line("VODKA's shader progress shows: %dx%d at %d,%d of the game's %dx%d, on %d,%d,%d; in the menu too",
                          card.w, card.h, card.x, card.y, dib.w, dib.h, card.bg[2], card.bg[1], card.bg[0]);
@@ -2112,7 +2176,9 @@ DWORD WINAPI watch_thread(void*)
         }
         other_since = screen == Screen::Other ? (other_since ? other_since : now) : 0;
         // The start screen gone: the game is loading (after A, or by itself):
-        // 3 pictures and 0.4 s without it after Start game, else 9 s.
+        // 3 pictures and 0.4 s without it after Start game, else 9 s. While
+        // Start game waits, which can take long, black doesn't say so: a
+        // locked PC or a display asleep can give that.
         if (screen == Screen::Start || !seen_start) {
             gone = 0;
             gone_since = 0;
@@ -2120,7 +2186,7 @@ DWORD WINAPI watch_thread(void*)
             ++gone;
             gone_since = gone_since ? gone_since : now;
         }
-        if (gone >= 3 && now - gone_since >= (asked_at ? 400u : 9000u)) {
+        if (gone >= 3 && now - gone_since >= (asked_at ? 400u : 9000u) && (!wait_from || screen == Screen::Other)) {
             log_line(presses ? "the start screen has gone: the game is loading"
                              : "the game has left its start screen by itself");
             end(kStarted);
@@ -2133,13 +2199,27 @@ DWORD WINAPI watch_thread(void*)
         }
         if (!asked_at)
             continue;
-        if (!seen_start && now - asked_at >= 600000) {
-            log_line("no start screen 10 minutes after Start game: the menu steps aside");
+        if (!seen_start && now - std::max(asked_at, progress.seen) >= g_no_start_ms) {
+            log_line("no start screen %llu minutes after Start game: the menu steps aside",
+                     static_cast<unsigned long long>(g_no_start_ms / 60000));
             end(kGaveUp);
             break;
         }
         if (screen != Screen::Start || (presses && now - last_press < 4000))
             continue;
+        if (progress.holds(now)) {
+            if (!wait_from) {
+                wait_from = now;
+                log_line("Start game waits until VODKA's shader progress has gone");
+            }
+            continue;
+        }
+        if (wait_from) {
+            log_line(progress.gone(now) ? "VODKA's shader progress has gone: Start game goes on, after %.1f s"
+                                        : "VODKA's shader progress is stuck: Start game goes on without it, after %.1f s",
+                     double(now - wait_from) / 1000.0);
+            wait_from = 0;
+        }
         if (!ours_in_front()) {
             if (!told_front)
                 log_line("waiting to press A: no window of the game is in front");
@@ -2151,15 +2231,14 @@ DWORD WINAPI watch_thread(void*)
             end(kGaveUp);
             break;
         }
+        int state = kAsked;
+        if (!g_start.compare_exchange_strong(state, kPressed) && state != kPressed)
+            continue;   // taken back since this picture
         g_press_until.store(now + 250);
         last_press = now;
         ++presses;
         told_front = false;
-        const int pad = g_press_pad.load();
-        if (pad < 0)
-            log_line("pressed A for the game (Enter) (%d)", presses);
-        else
-            log_line("pressed A for the game (controller %d) (%d)", pad + 1, presses);
+        log_line("pressed A for the game (Enter) (%d)", presses);
     }
     if (shots)
         log_line("pictures of the game: %llu, %.1f ms each on average, %.1f ms at most", shots, shot_ms / double(shots),
@@ -2201,23 +2280,13 @@ void join_watching()
 
 // ---------------------------------------------------------------- the menu --
 
-constexpr UINT_PTR kTimerFollow = 1, kTimerPad = 2, kTimerFade = 3, kTimerDots = 4, kTimerClose = 5, kTimerCaret = 6;
+constexpr UINT_PTR kTimerFollow = 1, kTimerFade = 3, kTimerDots = 4, kTimerClose = 5, kTimerCaret = 6;
 // The menu shown in full: 254 of 255. A window that lets anything through
 // never covers the game's completely, so Windows keeps taking the game's
 // frames and its picture (PrintWindow) stays current; 1/255 doesn't show.
 constexpr double kShown = 254.0 / 255.0;
 
-struct Pad {
-    PadFn read = nullptr;
-    bool connected[XUSER_MAX_COUNT] = {};
-    uint64_t probed[XUSER_MAX_COUNT] = {};
-    WORD held[XUSER_MAX_COUNT] = {};
-    bool fresh[XUSER_MAX_COUNT] = {true, true, true, true};
-    int dir = 0;
-    uint64_t repeat_at = 0;
-};
-
-// ------------------------------------------------------- VODKA's version --
+// --------------------------------------------- the port and its version --
 
 std::string read_small(const std::wstring& file, DWORD most = 65536)
 {
@@ -2280,7 +2349,7 @@ std::string toml_string(const std::string& text, const std::string& section, con
     return {};
 }
 
-// A version as VODKA's are: a digit first, then digits, letters, dots,
+// A version as the ports' are: a digit first, then digits, letters, dots,
 // dashes or pluses, 32 at most.
 bool version_like(const std::string& v)
 {
@@ -2293,15 +2362,180 @@ bool version_like(const std::string& v)
     return true;
 }
 
-// VODKA's version for this vodka.exe, and where it was read; empty if
-// vodka.exe isn't in a source checkout's target\<profile> folder, or neither
-// file there names one.
-std::string vodka_version_for(const std::wstring& exe, std::wstring* from)
+// A text of a program's version resource (L"ProductName"), in the first
+// language it is written in; empty: no such resource, or not that text.
+std::string program_text(const std::wstring& exe, const wchar_t* key)
+{
+    // Windows' own version.dll, by its full path: mods put one of their own
+    // beside a game's program.
+    static const HMODULE dll = [] {
+        wchar_t system[MAX_PATH] = {};
+        const UINT n = GetSystemDirectoryW(system, MAX_PATH);
+        return n && n < MAX_PATH ? LoadLibraryW((std::wstring(system) + L"\\version.dll").c_str()) : HMODULE{};
+    }();
+    if (!dll)
+        return {};
+    const auto size = reinterpret_cast<DWORD(WINAPI*)(LPCWSTR, LPDWORD)>(GetProcAddress(dll, "GetFileVersionInfoSizeW"));
+    const auto info =
+        reinterpret_cast<BOOL(WINAPI*)(LPCWSTR, DWORD, DWORD, LPVOID)>(GetProcAddress(dll, "GetFileVersionInfoW"));
+    const auto query = reinterpret_cast<BOOL(WINAPI*)(LPCVOID, LPCWSTR, LPVOID*, PUINT)>(GetProcAddress(dll, "VerQueryValueW"));
+    if (!size || !info || !query)
+        return {};
+    DWORD unused = 0;
+    const DWORD n = size(exe.c_str(), &unused);
+    if (!n || n > 65536)
+        return {};
+    std::vector<uint8_t> data(n);
+    void* at = nullptr;
+    UINT length = 0;
+    if (!info(exe.c_str(), 0, n, data.data()) || !query(data.data(), L"\\VarFileInfo\\Translation", &at, &length) ||
+        !at || length < 2 * sizeof(WORD))
+        return {};
+    const WORD* const language = static_cast<const WORD*>(at);
+    wchar_t name[80];
+    std::swprintf(name, 80, L"\\StringFileInfo\\%04x%04x\\%ls", unsigned(language[0]), unsigned(language[1]), key);
+    if (!query(data.data(), name, &at, &length) || !at || !length)
+        return {};
+    const wchar_t* const said = static_cast<const wchar_t*>(at);
+    return utf8(std::wstring(said, wcsnlen(said, length)));
+}
+
+// The name a program gives itself, if it can stand at the top right: letters,
+// digits, spaces, dots, dashes and underscores, 40 at most, a letter first;
+// else empty.
+std::string product_name(const std::wstring& exe)
+{
+    const std::string s = trimmed(program_text(exe, L"ProductName"));
+    if (s.empty() || s.size() > 40 || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')))
+        return {};
+    for (const char c : s)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ' ' || c == '.' ||
+              c == '-' || c == '_'))
+            return {};
+    return s;
+}
+
+// The source checkout a port's program was built in, where it is
+// <checkout>\target\<profile>\vodka.exe; empty if it isn't in one.
+std::wstring checkout_of(const std::wstring& exe)
 {
     const std::wstring target = folder_of(folder_of(exe));
-    if (_wcsicmp(file_name(target).c_str(), L"target") != 0)
+    return _wcsicmp(file_name(target).c_str(), L"target") == 0 ? folder_of(target) : std::wstring();
+}
+
+// The start of a text that can stand in a port's name: letters, digits, dots,
+// dashes and underscores, 40 at most, from a letter on; else empty.
+std::string name_start(const std::string& s)
+{
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    size_t n = 0;
+    while (n < s.size() && n < 40 &&
+           (letter(s[n]) || (n && ((s[n] >= '0' && s[n] <= '9') || s[n] == '.' || s[n] == '-' || s[n] == '_'))))
+        ++n;
+    return s.substr(0, n);
+}
+
+// The name of the repository a checkout came from, from its .git\config: the
+// last part of origin's address, without ".git"
+// ("https://host/owner/vodka.git": "vodka"). Nothing else of the
+// address is kept or logged: a password can stand in it. Empty: no origin, or
+// that part isn't a name.
+std::string origin_name(const std::string& config)
+{
+    bool origin = false;
+    size_t at = 0;
+    while (at < config.size()) {
+        size_t end = config.find('\n', at);
+        if (end == std::string::npos)
+            end = config.size();
+        const std::string line = trimmed(config.substr(at, end - at));
+        at = end + 1;
+        if (!line.empty() && line[0] == '[') {
+            origin = line == "[remote \"origin\"]";
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (!origin || eq == std::string::npos || trimmed(line.substr(0, eq)) != "url")
+            continue;
+        std::string url = trimmed(line.substr(eq + 1));
+        while (!url.empty() && (url.back() == '/' || url.back() == '\\'))
+            url.pop_back();
+        if (url.size() > 4 && url.compare(url.size() - 4, 4, ".git") == 0)
+            url.resize(url.size() - 4);
+        const size_t cut = url.find_last_of("/\\:");
+        const std::string name = cut == std::string::npos ? std::string() : url.substr(cut + 1);
+        return name_start(name) == name ? name : std::string();
+    }
+    return {};
+}
+
+// The name of the port whose program this is, and where it was read: what the
+// program calls itself; else that of the
+// repository its checkout came from; else of its folder among the launcher's
+// (sources\vodka, but not custom, custom2 and custom3, which hold any
+// repository); else its file's.
+std::string port_name_for(const std::wstring& exe, std::wstring* from)
+{
+    if (const std::string own = product_name(exe); !own.empty()) {
+        if (from)
+            *from = exe;
+        return own;
+    }
+    const std::wstring root = checkout_of(exe);
+    if (!root.empty()) {
+        const std::wstring config = root + L"\\.git\\config";
+        std::string name = origin_name(read_small(config));
+        if (!name.empty()) {
+            if (from)
+                *from = config;
+            return name;
+        }
+        name = utf8(file_name(root));
+        if (_wcsicmp(file_name(folder_of(root)).c_str(), L"sources") == 0 &&
+            _wcsnicmp(file_name(root).c_str(), L"custom", 6) != 0 && name_start(name) == name) {
+            if (from)
+                *from = root;
+            return name;
+        }
+    }
+    if (from)
+        *from = exe;
+    const std::string file = utf8(file_name(exe));
+    return name_start(file.substr(0, file.rfind('.')));
+}
+
+// What the top right shows: the port's name in capitals, as VODKA's F10 menu
+// writes its own, and its version if that is known ("VODKA CONTINUED 1.1.3").
+std::wstring port_text(std::string name, const std::string& version)
+{
+    for (char& c : name)
+        if (c >= 'a' && c <= 'z')
+            c = char(c - 'a' + 'A');
+    if (!name.empty() && !version.empty())
+        name += ' ';
+    name += version;
+    return std::wstring(name.begin(), name.end());
+}
+
+// The version of the port whose program this is, and where it was read: the
+// program's own; else its source checkout's. Empty
+// if the program isn't in a checkout's target\<profile> folder, or
+// neither file there names one.
+std::string port_version_for(const std::wstring& exe, std::wstring* from)
+{
+    if (!product_name(exe).empty()) {
+        for (const wchar_t* key : {L"ProductVersion", L"FileVersion"}) {
+            const std::string own = trimmed(program_text(exe, key));
+            if (!version_like(own))
+                continue;
+            if (from)
+                *from = exe;
+            return own;
+        }
+    }
+    const std::wstring root = checkout_of(exe);
+    if (root.empty())
         return {};
-    const std::wstring root = folder_of(target);
     const std::wstring cargo = root + L"\\apps\\larp\\Cargo.toml";
     const std::string toml = read_small(cargo);
     std::string v = toml_string(toml, "package", "version");
@@ -2351,15 +2585,15 @@ std::string vodka_version_for(const std::wstring& exe, std::wstring* from)
 // launcher's backups of saves\ take along. saves\playthroughs\
 // playthroughs.ini names the playthroughs and says which is current.
 //   Each folder is named for its playthrough (since 1.4.0): its number, the
-// mission of its newest story save and its story %, "1 - First Impressions
-// 50%" (playthrough_files.h). Start Menu names them at every start and
+// mission of its newest story save and its story %, "1 - A Quiet Beginning
+// 12%" (playthrough_files.h). Start Menu names them at every start and
 // after a switch; Start Menu Progress renames the current one's while the
 // game plays, when its mission or % changes (that folder holds only its
 // progress.ini then). A folder is found by its number: of two with the
 // same number (a copy), the one named as it should be; if that can't be
 // told, the playthrough can't be switched to or from and nothing of it is
 // renamed.
-//   Game runs (2026-12-20, on copies) showed that the game reads its story
+//   The game reads its story
 // saves only after Start game: while it starts, before its start screen, it
 // lists the containers and reads only Player and the settings. So a pick is
 // carried out at Start game: once the start screen is up, and before A is
@@ -2495,7 +2729,7 @@ long whole(const std::string& s)
     return v;
 }
 
-// "50.49" (the decimal point a dot, whatever the language); false if not a
+// "12.49" (the decimal point a dot, whatever the language); false if not a
 // number like that.
 bool decimal(const std::string& s, double* out)
 {
@@ -2554,7 +2788,7 @@ struct Playthrough {
     double story = -1;          // story %, as Start Menu Progress last wrote it; -1: not known
     double overall = -1;        // the game's overall completion %
     uint64_t progress_at = 0;   // when that was
-    std::wstring folder;        // its folder's name in saves\playthroughs ("1 - First Impressions 50%"); empty: none yet
+    std::wstring folder;        // its folder's name in saves\playthroughs ("1 - A Quiet Beginning 12%"); empty: none yet
     int clash = 0;              // folders with its number that can't be told apart (2 or more), else 0
     const Save* newest() const { return ptf::newest_save(saves); }
 };
@@ -2772,8 +3006,8 @@ void refresh(Store& st)
     }
 }
 
-// Each folder named for its playthrough as it is now ("1 - First
-// Impressions 50%"; playthrough_files.h), made if it isn't there. One that
+// Each folder named for its playthrough as it is now ("1 - A Quiet
+// Beginning 12%"; playthrough_files.h), made if it isn't there. One that
 // can't be renamed now (something has a file of it open) keeps its name
 // until the next time. Not those with two folders.
 void name_folders(Store& st)
@@ -2864,6 +3098,9 @@ bool load_store(Store& st)
             st.picked = st.current;
         st.next = std::max(st.next, st.list.back().id + 1);
     } else {
+        // (At a port's very first start there is no saves folder yet: VODKA
+        // makes it with the first save, the title's folder when it starts.)
+        CreateDirectoryW(st.saves.c_str(), nullptr);
         if (!CreateDirectoryW(st.home.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
             log_line("playthroughs: %s can't be made (error %lu): no Saves row", utf8(st.home).c_str(), GetLastError());
             return false;
@@ -3058,8 +3295,8 @@ bool rename_playthrough(Store& st, int id, std::wstring name)
     return write_index(st);
 }
 
-// 50.49: "50%" (whole, rounded down: 100% only at 100, as in the folders'
-// names) or "50.5%" (for the log).
+// 12.49: "12%" (whole, rounded down: 100% only at 100, as in the folders'
+// names) or "12.5%" (for the log).
 std::wstring percent_text(double v, bool tenths)
 {
     if (tenths) {
@@ -3069,8 +3306,8 @@ std::wstring percent_text(double v, bool tenths)
     return std::to_wstring(ptf::whole_percent(v)) + L"%";
 }
 
-// When a save was made, in local time: "today 10:11", "yesterday 22:30",
-// "17 Dec", "17 Dec 2025".
+// When a save was made, in local time: "today 14:05", "yesterday 22:30",
+// "5 Nov", "5 Nov 2025".
 std::wstring when_text(uint64_t unix)
 {
     if (!unix)
@@ -3103,8 +3340,8 @@ std::wstring when_text(uint64_t unix)
     return text;
 }
 
-// Under Start game: "Playthrough 1  ·  First Impressions  ·  50%" (the
-// mission before the %, as the user asked, 2026-12-21).
+// Under Start game: "Playthrough 1  ·  A Quiet Beginning  ·  12%" (the
+// mission before the %).
 std::wstring line_for(const Playthrough& p)
 {
     std::wstring t = p.name;
@@ -3119,7 +3356,7 @@ std::wstring line_for(const Playthrough& p)
 }
 
 // On the Saves page, under its name, in the same order:
-// "First Impressions  ·  50% story  ·  today 10:11".
+// "A Quiet Beginning  ·  12% story  ·  today 14:05".
 std::wstring detail_for(const Playthrough& p)
 {
     std::wstring t;
@@ -3146,7 +3383,7 @@ std::wstring detail_for(const Playthrough& p)
 // Manage Mods (ManageMods.asi 3.4.0 and later, a VISE plugin) can show its
 // page in the menu: these exports of it, API 1, all called on the menu's
 // thread. The page draws itself over the menu's picture, in the menu's look
-// (flags 0), and is told the menu's keys, mouse and controller.
+// (flags 0), and is told the menu's keys and mouse.
 struct MmApi {
     int32_t (*api)() = nullptr;
     void* (*open)(int32_t flags, void* menu_window) = nullptr;
@@ -3154,10 +3391,12 @@ struct MmApi {
     int32_t (*draw)(void* page, uint8_t* bgra, int32_t w, int32_t h, int32_t stride) = nullptr;
     int32_t (*state)(void* page) = nullptr;
     void (*close)(void* page) = nullptr;
+    int32_t (*buttons)() = nullptr;     // since 3.9.0: how many mouse buttons input takes (5); before: two
 };
 
-// ManageModsStartInput's kinds, ManageModsStartState's answers.
-enum MmInput { kMmKeyDown = 1, kMmKeyUp, kMmMove, kMmButtonDown, kMmButtonUp, kMmWheel, kMmPad };
+// ManageModsStartInput's kinds (7, a controller, isn't sent any more, 1.6.0),
+// ManageModsStartState's answers.
+enum MmInput { kMmKeyDown = 1, kMmKeyUp, kMmMove, kMmButtonDown, kMmButtonUp, kMmWheel, kMmAway = 8 };
 enum MmState { kMmOpen = 0, kMmClosed, kMmRestart };
 
 struct Mm {
@@ -3195,6 +3434,7 @@ bool find_manage_mods(Mm& mm)
         f.draw = reinterpret_cast<decltype(f.draw)>(GetProcAddress(modules[i], "ManageModsStartDraw"));
         f.state = reinterpret_cast<decltype(f.state)>(GetProcAddress(modules[i], "ManageModsStartState"));
         f.close = reinterpret_cast<decltype(f.close)>(GetProcAddress(modules[i], "ManageModsStartClose"));
+        f.buttons = reinterpret_cast<decltype(f.buttons)>(GetProcAddress(modules[i], "ManageModsStartButtons"));
         if (version != 1 || !f.open || !f.input || !f.draw || !f.state || !f.close) {
             log_line("%s has Manage Mods' page in a form this menu doesn't know (API %d%s): no Manage Mods row",
                      name.c_str(), int(version), version == 1 ? ", exports missing" : "");
@@ -3221,7 +3461,6 @@ struct SavesPage {
     std::wstring edit;         // the name typed so far
     bool caret = true;
     bool all = false;          // the whole name selected (Ctrl+A): a letter typed takes its place
-    bool pad = false;          // used with a controller: hints with its buttons
     int pressed = -1;          // the row the mouse button went down on
     int wheel = 0;             // wheel turns not yet a whole notch
 };
@@ -3238,7 +3477,6 @@ struct Ui {
     double alpha = 0, alpha_from = 0, alpha_to = 0;
     uint64_t fade_start = 0, fade_ms = 1;
     Art art;
-    Pad pad;
     HWINEVENTHOOK hook = nullptr;
     int close_posts = 0;
     int ticks = 0;
@@ -3359,7 +3597,6 @@ void step_aside(Ui& ui, const char* why)
     if (ui.mode == Mode::Closing || ui.mode == Mode::Restarting)
         ui.selected = 0;   // the game shows again; say nothing about closing
     ui.mode = Mode::Leaving;
-    KillTimer(ui.wnd, kTimerPad);
     KillTimer(ui.wnd, kTimerClose);
     fade_to(ui, 0.0, 220);
 }
@@ -3371,7 +3608,7 @@ void close_game(Ui& ui, Mode mode, const char* why)
     ui.selected = std::max(0, ui.rows.find(mode == Mode::Restarting ? kRowMods : kRowQuit));
     ui.dots = 0;
     log_line("%s", why);
-    g_start_asked.store(false);
+    g_start.store(kNotAsked);
     PostMessageW(ui.game, WM_CLOSE, 0, 0);
     ui.close_posts = 1;
     SetTimer(ui.wnd, kTimerDots, 400, nullptr);
@@ -3522,8 +3759,7 @@ bool draw_page(Ui& ui)
 // Up/Down or W/S move; Enter or Space picks (the playthrough is made current
 // at Start game); F2 renames: a name typed, Enter keeps it, Esc doesn't;
 // Esc or Backspace goes back. The mouse: point and click, the
-// wheel moves, a right click renames. A controller: the D-pad or the left
-// stick, A picks, B goes back.
+// wheel moves, a right click renames.
 
 // The line under Start game: the picked playthrough.
 void set_line()
@@ -3553,7 +3789,6 @@ SavesView saves_view(const Ui& ui)
     v.edit = ui.sp.edit;
     v.caret = ui.sp.caret;
     v.all = ui.sp.all;
-    v.pad = ui.sp.pad;
     return v;
 }
 
@@ -3567,13 +3802,12 @@ void keep_in_sight(Ui& ui)
     ui.sp.top = first;
 }
 
-void open_saves(Ui& ui, bool pad)
+void open_saves(Ui& ui)
 {
     if (!g_store.ready || ui.mode != Mode::Menu)
         return;
     refresh(g_store);
     SavesPage sp;
-    sp.pad = pad;
     for (size_t i = 0; i < g_store.list.size(); ++i)
         if (g_store.list[i].id == g_store.picked)
             sp.selected = int(i);
@@ -3681,10 +3915,6 @@ void saves_pick(Ui& ui, int row)
 void saves_key(Ui& ui, WPARAM vk, LPARAM lp)
 {
     const bool repeat = (lp & (LPARAM(1) << 30)) != 0;
-    if (ui.sp.pad) {
-        ui.sp.pad = false;
-        redraw(ui);
-    }
     if (ui.sp.editing >= 0) {
         if (vk == VK_RETURN && !repeat) {
             finish_rename(ui, true);
@@ -3785,9 +4015,24 @@ int saves_row_at(Ui& ui, int x, int y)
 void ask_start(Ui& ui)
 {
     (void)ui;
-    g_start_asked.store(true);
+    g_start.store(kAsked);
     if (g_watch_wake)
         SetEvent(g_watch_wake);
+}
+
+// Esc after Start game: the menu again, while the game hasn't been
+// given A (it can wait for minutes for VODKA's shader progress).
+void take_start_back(Ui& ui, const char* how)
+{
+    int state = kAsked;
+    if (ui.mode != Mode::Starting || (!ui.switch_wait && !g_start.compare_exchange_strong(state, kNotAsked)))
+        return;
+    ui.switch_wait = false;
+    ui.mode = Mode::Menu;
+    ui.dots = 0;
+    KillTimer(ui.wnd, kTimerDots);
+    log_line("%s: back to the menu, the game isn't started", how);
+    redraw(ui);
 }
 
 // Start game with a playthrough picked that isn't current: made current now
@@ -3812,13 +4057,13 @@ bool switch_now(Ui& ui)
     return false;
 }
 
-// The row picked: Start game, Saves, Settings, Manage Mods or Quit; pad:
-// the controller used, or -1; vk: the key used, or 0.
-void activate(Ui& ui, int row, int pad, WPARAM vk = 0)
+// The row picked: Start game, Saves, Settings, Manage Mods or Quit; vk: the
+// key used, or 0.
+void activate(Ui& ui, int row, WPARAM vk = 0)
 {
     if (ui.mode != Mode::Menu || row < 0 || row >= ui.rows.n)
         return;
-    if (ui.rows.kind[row] == kRowSettings) {   // nothing yet (the user: "nothing needs to happen ... yet")
+    if (ui.rows.kind[row] == kRowSettings) {   // nothing yet
         log_line("Settings: nothing to open yet");
         return;
     }
@@ -3827,18 +4072,14 @@ void activate(Ui& ui, int row, int pad, WPARAM vk = 0)
         return;
     }
     if (ui.rows.kind[row] == kRowSaves) {
-        open_saves(ui, pad >= 0);
+        open_saves(ui);
         return;
     }
     if (ui.rows.kind[row] == kRowStart) {
         ui.mode = Mode::Starting;
         ui.selected = row;
         ui.dots = 0;
-        g_press_pad.store(pad);
-        if (pad < 0)
-            log_line("Start game");
-        else
-            log_line("Start game (controller %d)", pad + 1);
+        log_line("Start game");
         SetTimer(ui.wnd, kTimerDots, 400, nullptr);
         if (g_store.ready && g_store.picked != g_store.current) {
             const Playthrough* p = g_store.find(g_store.picked);
@@ -3880,93 +4121,6 @@ int row_at(Ui& ui, int x, int y)
             return i;
     }
     return -1;
-}
-
-void poll_pad(Ui& ui)
-{
-    Pad& p = ui.pad;
-    const bool page = ui.mode == Mode::Mods && ui.mm.page;
-    const bool saves = ui.mode == Mode::Saves;
-    if (!p.read || (ui.mode != Mode::Menu && !page && !saves))
-        return;
-    const uint64_t now = GetTickCount64();
-    int dir = 0, accept = -1, back = -1;
-    WORD all = 0;            // the buttons down on any controller
-    SHORT lx = 0, ly = 0;    // the left stick pushed furthest
-    for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
-        // A slot without a controller is slow to ask: once a second.
-        if (!p.connected[i] && now - p.probed[i] < 1000)
-            continue;
-        p.probed[i] = now;
-        XINPUT_STATE st{};
-        if (p.read(i, &st) != ERROR_SUCCESS) {
-            p.connected[i] = false;
-            p.fresh[i] = true;
-            continue;
-        }
-        p.connected[i] = true;
-        const WORD down = st.Gamepad.wButtons;
-        if (p.fresh[i]) {   // buttons already down when the controller is first seen are no presses
-            p.held[i] = down;
-            p.fresh[i] = false;
-        }
-        const WORD pressed = WORD(down & ~p.held[i]);
-        p.held[i] = down;
-        all = WORD(all | down);
-        if (std::abs(int(st.Gamepad.sThumbLX)) + std::abs(int(st.Gamepad.sThumbLY)) > std::abs(int(lx)) + std::abs(int(ly))) {
-            lx = st.Gamepad.sThumbLX;
-            ly = st.Gamepad.sThumbLY;
-        }
-        if (pressed & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START))
-            accept = int(i);
-        if (pressed & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_BACK))
-            back = int(i);
-        if ((down & XINPUT_GAMEPAD_DPAD_UP) || st.Gamepad.sThumbLY > 16000)
-            dir = -1;
-        else if ((down & XINPUT_GAMEPAD_DPAD_DOWN) || st.Gamepad.sThumbLY < -16000)
-            dir = 1;
-    }
-    if (page) {
-        // The page is told at every poll, for its own presses and repeats.
-        // What is down at its first poll (the A that opened it) it takes as
-        // held, and as the controller being used: its hints show the
-        // controller's buttons.
-        p.dir = dir;   // back in the menu, a direction still held is no move
-        p.repeat_at = now + 380;
-        tell_page(ui, kMmPad, all, lx, ly);
-        return;
-    }
-    if (saves && !ui.sp.pad && (dir || accept >= 0 || back >= 0)) {
-        ui.sp.pad = true;   // its hints with the controller's buttons
-        redraw(ui);
-    }
-    auto move = [&](int by) {
-        if (saves)
-            saves_select(ui, ui.sp.selected + by);
-        else
-            select_row(ui, ui.selected + by);
-    };
-    if (dir != p.dir) {
-        p.dir = dir;
-        if (dir) {
-            move(dir);
-            p.repeat_at = now + 380;
-        }
-    } else if (dir && now >= p.repeat_at) {
-        move(dir);
-        p.repeat_at = now + 150;
-    }
-    if (saves) {
-        if (accept >= 0)
-            saves_pick(ui, ui.sp.selected);
-        else if (back >= 0 && ui.sp.editing >= 0)
-            finish_rename(ui, false);
-        else if (back >= 0)
-            close_saves(ui, kRowSaves, "B");
-        return;
-    }
-    if (accept >= 0)
-        activate(ui, ui.selected, accept);
 }
 
 // Manage Mods found after the menu came up: its row between the others,
@@ -4056,9 +4210,11 @@ void on_key(Ui& ui, WPARAM vk, LPARAM lp)
         saves_key(ui, vk, lp);
         return;
     }
+    const bool repeat = (lp & (LPARAM(1) << 30)) != 0;
+    if (ui.mode == Mode::Starting && (vk == VK_ESCAPE || vk == VK_BACK) && !repeat)
+        take_start_back(ui, "Esc");
     if (ui.mode != Mode::Menu)
         return;
-    const bool repeat = (lp & (LPARAM(1) << 30)) != 0;
     switch (vk) {
     case VK_UP:
     case 'W':
@@ -4072,7 +4228,7 @@ void on_key(Ui& ui, WPARAM vk, LPARAM lp)
     case VK_SPACE:
     case VK_SHIFT:
         if (!repeat)
-            activate(ui, ui.selected, -1, vk);
+            activate(ui, ui.selected, vk);
         break;
     default:
         break;
@@ -4187,6 +4343,18 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SetCapture(hwnd);
         }
         return 0;
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:   // the page can wait for a key that may be any of the mouse's buttons (1.7.0)
+        if (ui.mode == Mode::Mods && ui.mm.api.buttons && ui.mm.api.buttons() >= 5)
+            tell_page(ui, kMmButtonDown, GET_X_LPARAM(lp), GET_Y_LPARAM(lp),
+                      msg == WM_MBUTTONDOWN ? 2 : GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 3 : 4);
+        return msg == WM_XBUTTONDOWN ? TRUE : 0;
+    case WM_XBUTTONUP:   // (Windows would make "back" and "forward" of them)
+        return TRUE;
+    case WM_KILLFOCUS:   // another window has the keyboard (Alt+Tab): the page no longer waits for a key (1.7.0)
+        if (ui.mode == Mode::Mods && ui.mm.api.buttons)
+            tell_page(ui, kMmAway, 0);
+        break;
     case WM_RBUTTONUP:
         if (ui.mode == Mode::Mods) {
             if (!(wp & MK_LBUTTON) && GetCapture() == hwnd)
@@ -4241,7 +4409,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         const int r = row_at(ui, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         if (r >= 0 && r == ui.pressed_row) {
             select_row(ui, r);
-            activate(ui, r, -1);
+            activate(ui, r);
         }
         ui.pressed_row = -1;
         return 0;
@@ -4250,9 +4418,6 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (wp) {
         case kTimerFollow:
             follow(ui);
-            break;
-        case kTimerPad:
-            poll_pad(ui);
             break;
         case kTimerDots:
             ui.dots = (ui.dots + 1) % 4;
@@ -4347,7 +4512,6 @@ bool open_menu(Ui& ui)
     ui.hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, &on_foreground, 0, 0,
                               WINEVENT_OUTOFCONTEXT);
     SetTimer(ui.wnd, kTimerFollow, 100, nullptr);
-    SetTimer(ui.wnd, kTimerPad, 16, nullptr);
     fade_to(ui, kShown, 200);
     log_line("the menu is up: %ldx%ld at %ld,%ld", ui.at.right - ui.at.left, ui.at.bottom - ui.at.top, ui.at.left,
              ui.at.top);
@@ -4423,21 +4587,13 @@ int run()
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     art_init(ui.art);
     hold_input();
-    ui.pad.read = g_pad_was.load();
-    if (!ui.pad.read) {
-        HMODULE xinput = GetModuleHandleW(L"xinput1_4.dll");
-        if (!xinput)
-            xinput = LoadLibraryW(L"xinput1_4.dll");
-        ui.pad.read = xinput ? reinterpret_cast<PadFn>(GetProcAddress(xinput, "XInputGetState")) : nullptr;
-    }
     {
-        std::wstring from;
-        const std::string v = vodka_version_for(module_path(nullptr), &from);
-        g_vodka_version.assign(v.begin(), v.end());
-        if (v.empty())
-            log_line("VODKA's version: not known here (vodka.exe isn't in a source checkout's target folder)");
-        else
-            log_line("VODKA's version: %s (from %s)", v.c_str(), utf8(from).c_str());
+        const std::wstring exe = module_path(nullptr);
+        std::wstring name_from, version_from;
+        const std::string name = port_name_for(exe, &name_from), version = port_version_for(exe, &version_from);
+        g_port = port_text(name, version);
+        log_line("the port: %s (its name from %s; its version %s%s)", utf8(g_port).c_str(), utf8(name_from).c_str(),
+                 version.empty() ? "isn't known here" : "from ", utf8(version_from).c_str());
     }
     if (load_store(g_store)) {
         const Playthrough* cur = g_store.find(g_store.current);
@@ -4494,7 +4650,7 @@ DWORD WINAPI main_thread(void*)
                        reinterpret_cast<LPCWSTR>(&main_thread), &pinned);
     const std::wstring exe_name = file_name(module_path(nullptr));
     if (_wcsnicmp(exe_name.c_str(), L"vodka", 5) != 0)
-        return 0;   // only in VODKA
+        return 0;   // only in the ports whose program's name starts so (vodka.exe, vodka-continued.exe)
     g_folder = folder_of(module_path(g_module)) + L"\\StartMenu";
     CreateDirectoryW(g_folder.c_str(), nullptr);
     g_log = _wfsopen((g_folder + L"\\StartMenu.log").c_str(), L"w", _SH_DENYWR);
@@ -4599,32 +4755,56 @@ void test_render(const std::wstring& folder, const std::wstring& out)
         check(art_size(a, s[0], s[1]), "the picture covers the window");
         // Without Manage Mods: Start game, Settings, Quit; with it: Start
         // game, Settings, Manage Mods, Quit (no Saves row: no saves folder).
-        // Without VODKA's version first, then with it.
+        // Without the port at the top right first, then with it.
         const Rows two = rows_with(false), three = rows_with(true);
         const struct {
             const wchar_t* name;
             View v;
-            bool version;
+            const wchar_t* port;
         } views[] = {
-            {L"start", {Mode::Menu, 0, 0, two}, false},
-            {L"settings", {Mode::Menu, 1, 0, two}, false},
-            {L"quit", {Mode::Menu, 2, 0, two}, false},
-            {L"loading", {Mode::Starting, 0, 3, two}, false},
-            {L"closing", {Mode::Closing, 2, 2, two}, false},
-            {L"v-start", {Mode::Menu, 0, 0, two}, true},
-            {L"3-start", {Mode::Menu, 0, 0, three}, true},
-            {L"3-mods", {Mode::Menu, 2, 0, three}, true},
-            {L"3-quit", {Mode::Menu, 3, 0, three}, true},
-            {L"3-loading", {Mode::Starting, 0, 3, three}, true},
-            {L"3-restarting", {Mode::Restarting, 2, 3, three}, true},
-            {L"3-closing", {Mode::Closing, 3, 2, three}, true},
+            {L"start", {Mode::Menu, 0, 0, two}, L""},
+            {L"settings", {Mode::Menu, 1, 0, two}, L""},
+            {L"quit", {Mode::Menu, 2, 0, two}, L""},
+            {L"loading", {Mode::Starting, 0, 3, two}, L""},
+            {L"closing", {Mode::Closing, 2, 2, two}, L""},
+            {L"v-start", {Mode::Menu, 0, 0, two}, L"VODKA 0.8.1"},
+            {L"3-start", {Mode::Menu, 0, 0, three}, L"VODKA 0.8.1"},
+            {L"3-start-other", {Mode::Menu, 0, 0, three}, L"OTHER-PORT 0.8.1"},
+            {L"3-start-name", {Mode::Menu, 0, 0, three}, L"VODKA"},
+            {L"3-mods", {Mode::Menu, 2, 0, three}, L"VODKA 0.8.1"},
+            {L"3-quit", {Mode::Menu, 3, 0, three}, L"VODKA 0.8.1"},
+            {L"3-loading", {Mode::Starting, 0, 3, three}, L"VODKA 0.8.1"},
+            {L"3-restarting", {Mode::Restarting, 2, 3, three}, L"VODKA 0.8.1"},
+            {L"3-closing", {Mode::Closing, 3, 2, three}, L"VODKA 0.8.1"},
         };
         for (const auto& v : views) {
-            g_vodka_version = v.version ? L"0.8.1" : L"";
+            g_port = v.port;
             draw_menu(a, v.v);
             const std::wstring file =
                 out + L"\\menu-" + std::to_wstring(s[0]) + L"x" + std::to_wstring(s[1]) + L"-" + v.name + L".bmp";
             check(write_bmp(file, a.back.bits, a.back.w, a.back.h), utf8(file_name(file)).c_str());
+        }
+        // Another port changes the top right only: nothing else moves, and the
+        // text still ends 40 (of 1080) from the right.
+        for (const wchar_t* port : {L"OTHER-PORT 0.8.1", L"VODKA", L"VICTORY-SANDBAR 12.34.56-beta"}) {
+            const double u = s[1] / 1080.0;
+            const size_t bytes = size_t(a.back.w) * a.back.h * 4;
+            g_port.clear();
+            draw_menu(a, View{Mode::Menu, 0, 0, three});
+            const std::vector<uint8_t> bare(a.back.bits, a.back.bits + bytes);
+            g_port = port;
+            draw_menu(a, View{Mode::Menu, 0, 0, three});
+            RECT box{LONG_MAX, LONG_MAX, -1, -1};
+            for (int y = 0; y < a.back.h; ++y)
+                for (int x = 0; x < a.back.w; ++x)
+                    if (std::memcmp(a.back.bits + (size_t(y) * a.back.w + x) * 4, &bare[(size_t(y) * a.back.w + x) * 4], 3))
+                        box = RECT{std::min(box.left, LONG(x)), std::min(box.top, LONG(y)), std::max(box.right, LONG(x)),
+                                   std::max(box.bottom, LONG(y))};
+            std::printf("    %dx%d, %s: x %ld..%ld, y %ld..%ld\n", s[0], s[1], utf8(port).c_str(), box.left, box.right,
+                        box.top, box.bottom);
+            check(box.right >= 0 && std::abs(a.back.w - 1 - box.right - 40 * u) <= 3 * u && box.top >= 32 * u &&
+                      box.bottom <= 60 * u && box.left > a.back.w * 62 / 100,
+                  "another port's name changes the top right only, clear of the shader progress, and ends where VODKA's does");
         }
         for (const Rows& rows : {two, three}) {
             const Layout l = layout_for(a, s[1], rows);
@@ -4660,8 +4840,79 @@ void test_render(const std::wstring& folder, const std::wstring& out)
     art_free(a);
 }
 
-// start_menu_test version [vodka.exe]: VODKA's version as the menu reads it,
-// for made-up checkouts, and for that vodka.exe if one is named.
+void remove_tree(const std::wstring& dir);
+
+// A version resource with these texts, laid out as the resource compiler does:
+// blocks of length, the value's length, the type and a name, each on 4 bytes.
+struct VersionBlob {
+    std::vector<uint8_t> b;
+    void word(size_t v)
+    {
+        b.push_back(uint8_t(v));
+        b.push_back(uint8_t(v >> 8));
+    }
+    void text(const std::wstring& s)
+    {
+        for (const wchar_t c : s)
+            word(c);
+        word(0);
+    }
+    void align()
+    {
+        while (b.size() % 4)
+            b.push_back(0);
+    }
+    size_t open(size_t value, int type, const std::wstring& name)
+    {
+        align();
+        const size_t at = b.size();
+        word(0);
+        word(value);
+        word(size_t(type));
+        text(name);
+        align();
+        return at;
+    }
+    void close(size_t at)
+    {
+        b[at] = uint8_t(b.size() - at);
+        b[at + 1] = uint8_t((b.size() - at) >> 8);
+    }
+};
+
+// Gives `file` (a program) a version resource with these texts, in English.
+bool give_version(const std::wstring& file, const std::vector<std::pair<std::wstring, std::wstring>>& texts)
+{
+    VersionBlob v;
+    VS_FIXEDFILEINFO fixed{};
+    fixed.dwSignature = 0xFEEF04BD;
+    fixed.dwStrucVersion = 0x10000;
+    fixed.dwFileOS = 0x40004;   // Windows
+    fixed.dwFileType = 1;       // a program
+    const size_t root = v.open(sizeof(fixed), 0, L"VS_VERSION_INFO");
+    v.b.insert(v.b.end(), reinterpret_cast<const uint8_t*>(&fixed), reinterpret_cast<const uint8_t*>(&fixed + 1));
+    const size_t strings = v.open(0, 1, L"StringFileInfo"), english = v.open(0, 1, L"040904b0");
+    for (const auto& t : texts) {
+        const size_t at = v.open(t.second.size() + 1, 1, t.first);
+        v.text(t.second);
+        v.close(at);
+    }
+    v.close(english);
+    v.close(strings);
+    const size_t vars = v.open(0, 1, L"VarFileInfo"), language = v.open(4, 0, L"Translation");
+    v.word(0x0409);
+    v.word(1200);
+    v.close(language);
+    v.close(vars);
+    v.close(root);
+    HANDLE h = BeginUpdateResourceW(file.c_str(), FALSE);
+    return h && UpdateResourceW(h, MAKEINTRESOURCEW(16), MAKEINTRESOURCEW(1), 0x0409, v.b.data(), DWORD(v.b.size())) &&
+           EndUpdateResourceW(h, FALSE);
+}
+
+// start_menu_test version [vodka.exe]: the port's name and version as the menu
+// reads them, for made-up checkouts and programs, and for that vodka.exe if
+// one is named.
 void test_version(int argc, wchar_t** argv)
 {
     wchar_t temp[MAX_PATH] = {};
@@ -4679,11 +4930,7 @@ void test_version(int argc, wchar_t** argv)
             CloseHandle(f);
         }
     };
-    auto wipe = [&]() {
-        for (const wchar_t* f : {L"\\a\\target\\release\\vodka.exe", L"\\a\\apps\\larp\\Cargo.toml", L"\\a\\Cargo.toml",
-                                 L"\\a\\.launcher-source"})
-            DeleteFileW((base + f).c_str());
-    };
+    const auto wipe = [&] { remove_tree(base); };   // the test's own folder
     const std::wstring exe = base + L"\\a\\target\\release\\vodka.exe";
     std::wstring from;
     wipe();
@@ -4691,26 +4938,111 @@ void test_version(int argc, wchar_t** argv)
     put(base + L"\\a\\apps\\larp\\Cargo.toml",
         "[package]\nname = \"vodka\"\nversion = \"0.8.1\"\nedition.workspace = true\n\n[dependencies]\nversion = \"9.9.9\"\n");
     put(base + L"\\a\\.launcher-source", "channel=stable\ntag=v0.7.6\n");
-    check(vodka_version_for(exe, &from) == "0.8.1" && from.find(L"apps\\larp\\Cargo.toml") != std::wstring::npos,
+    check(port_version_for(exe, &from) == "0.8.1" && from.find(L"apps\\larp\\Cargo.toml") != std::wstring::npos,
           "apps\\larp\\Cargo.toml's [package] version first (0.8.1, not [dependencies]' or the launcher's)");
     put(base + L"\\a\\apps\\larp\\Cargo.toml", "[package]\nname = \"vodka\"\nversion.workspace = true\n");
     put(base + L"\\a\\Cargo.toml", "[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"0.9.0\"\n");
-    check(vodka_version_for(exe, &from) == "0.9.0", "a version taken from the workspace: the workspace's");
+    check(port_version_for(exe, &from) == "0.9.0", "a version taken from the workspace: the workspace's");
     DeleteFileW((base + L"\\a\\apps\\larp\\Cargo.toml").c_str());
-    check(vodka_version_for(exe, &from) == "0.7.6" && from.find(L".launcher-source") != std::wstring::npos,
+    check(port_version_for(exe, &from) == "0.7.6" && from.find(L".launcher-source") != std::wstring::npos,
           "no Cargo.toml: the launcher's record, without its v (0.7.6)");
     put(base + L"\\a\\.launcher-source", "channel=stable\ntag=v0.8.2 ; rm -rf\n");
-    check(vodka_version_for(exe, &from).empty(), "a tag that isn't a version: none");
+    check(port_version_for(exe, &from).empty(), "a tag that isn't a version: none");
     DeleteFileW((base + L"\\a\\.launcher-source").c_str());
-    check(vodka_version_for(exe, &from).empty(), "neither file: none");
-    check(vodka_version_for(base + L"\\vodka.exe", &from).empty(), "vodka.exe outside a target folder: none");
-    wipe();
-    if (argc > 2) {
+    check(port_version_for(exe, &from).empty(), "neither file: none");
+    check(port_version_for(base + L"\\vodka.exe", &from).empty(), "vodka.exe outside a target folder: none");
+
+    // The port's name: of the repository its checkout came from.
+    const std::wstring git = base + L"\\a\\.git\\config";
+    const struct {
+        const char* config;
+        const char* name;
+        const char* what;
+    } configs[] = {
+        {"[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://git.vodka.build/skuza/vodka\n"
+         "\tfetch = +refs/tags/v0.8.1:refs/tags/v0.8.1\n",
+         "vodka", "VODKA's own address: vodka"},
+        {"[remote \"origin\"]\r\n\turl = https://host.example/someone/other-port\r\n", "other-port",
+         "another port's address, Windows line ends: other-port"},
+        {"[remote \"origin\"]\n\turl = https://host.example/someone/Other-Port.git/\n", "Other-Port",
+         "an address ending in .git/: without it"},
+        {"[remote \"origin\"]\n\turl = git@host.example:other-port.git\n", "other-port", "an ssh address"},
+        {"[remote \"origin\"]\n\turl = D:\\\\ports\\\\other-port\n", "other-port", "a folder on this PC"},
+        {"[remote \"upstream\"]\n\turl = https://git.vodka.build/skuza/vodka\n[remote \"origin\"]\n"
+         "\tpushurl = https://host.example/someone/other\n\turl = https://host.example/someone/other-port\n"
+         "[branch \"main\"]\n\tremote = origin\n",
+         "other-port", "more than one address: origin's"},
+        {"[remote \"origin\"]\n\turl = https://me:s3cret@host.example/someone/other-port\n", "other-port",
+         "an address with a password in it: the name alone"},
+        {"[remote \"origin\"]\n\turl = https://host.example/someone/vodka?token=s3cret\n", "vodka",
+         "a last part that isn't a name: the program's instead"},
+        {"[remote \"origin\"]\n\turl = https://host.example/someone/..\n", "vodka", "nor is this one"},
+        {"[remote \"origin\"]\n\turl =\n", "vodka", "an empty address: the program's name"},
+        {"[core]\n\tbare = false\n", "vodka", "no address: the program's name"},
+        {"", "vodka", "an empty file: the program's name"},
+    };
+    for (const auto& c : configs) {
+        put(git, c.config);
         from.clear();
-        const std::string v = vodka_version_for(argv[2], &from);
-        std::printf("    %s: VODKA %s (from %s)\n", utf8(argv[2]).c_str(), v.empty() ? "?" : v.c_str(),
-                    from.empty() ? "nowhere" : utf8(from).c_str());
-        check(!v.empty(), "the named vodka.exe's version is found");
+        const std::string name = port_name_for(exe, &from);
+        const bool own = std::strcmp(c.name, "vodka") == 0 && !std::strstr(c.config, "/skuza/vodka");
+        check(name == c.name && from == (own ? exe : git), c.what);
+    }
+    DeleteFileW(git.c_str());
+    // Without an address: of its folder among the launcher's.
+    const std::wstring other = base + L"\\sources\\other-port";
+    put(other + L"\\.launcher-source", "channel=stable\ntag=v0.8.1\n");
+    check(port_name_for(other + L"\\target\\release\\vodka.exe", &from) == "other-port" && from == other,
+          "no address, in the launcher's sources\\other-port: other-port");
+    check(port_name_for(base + L"\\sources\\custom2\\target\\release\\vodka.exe", &from) == "vodka",
+          "in its sources\\custom2, which holds any repository: the program's name");
+    put(other + L"\\.git\\config", "[remote \"origin\"]\n\turl = https://host.example/someone/vodka-next\n");
+    check(port_name_for(other + L"\\target\\release\\vodka.exe", &from) == "vodka-next",
+          "the address comes before the launcher's folder");
+    // Outside a checkout: the program's own.
+    check(port_name_for(base + L"\\vodka.exe", &from) == "vodka" && from == base + L"\\vodka.exe",
+          "vodka.exe outside a checkout: vodka");
+    check(port_name_for(base + L"\\vodka (2).exe", &from) == "vodka", "\"vodka (2).exe\": vodka");
+    // A program that names itself in its version resource, as Vodka Continued does.
+    const std::wstring own = base + L"\\ports\\vodka-next\\vodka-next.exe";
+    put(own, "");   // (its folder)
+    const auto as = [&](const std::vector<std::pair<std::wstring, std::wstring>>& texts, const std::wstring& to) {
+        return CopyFileW(module_path(nullptr).c_str(), to.c_str(), FALSE) && give_version(to, texts);
+    };
+    check(as({{L"CompanyName", L"Somebody"}, {L"ProductName", L"Vodka Next"}, {L"ProductVersion", L"1.2.3"}}, own),
+          "(a program with a version resource of its own)");
+    from.clear();
+    check(port_name_for(own, &from) == "Vodka Next" && from == own, "a program that says its name: Vodka Next");
+    from.clear();
+    check(port_version_for(own, &from) == "1.2.3" && from == own, "and its version: 1.2.3");
+    check(port_text(port_name_for(own, nullptr), port_version_for(own, nullptr)) == L"VODKA NEXT 1.2.3",
+          "shown: VODKA NEXT 1.2.3");
+    check(as({{L"ProductName", L" Vodka Next "}, {L"ProductVersion", L"next (abc)"}, {L"FileVersion", L"2.0.0-beta"}}, own) &&
+              port_name_for(own, nullptr) == "Vodka Next" && port_version_for(own, nullptr) == "2.0.0-beta",
+          "a product version that is none: the file's");
+    check(as({{L"ProductName", L"Vodka\u2122 <Next>"}, {L"ProductVersion", L"1.2.3"}}, own) &&
+              port_name_for(own, &from) == "vodka-next" && port_version_for(own, &from).empty(),
+          "a name with other signs in it: the file's name, no version");
+    check(as({{L"ProductName", L"Vodka Next"}, {L"ProductVersion", L"1.2.3"}}, exe) &&
+              port_name_for(exe, &from) == "Vodka Next" && port_version_for(exe, &from) == "1.2.3" && from == exe,
+          "in a checkout too: what the program says comes first");
+    check(as({{L"ProductName", L"Vodka Next"}}, own) && port_name_for(own, &from) == "Vodka Next" &&
+              port_version_for(own, &from).empty() && port_text(port_name_for(own, nullptr), "") == L"VODKA NEXT",
+          "a name without a version: the name alone");
+    // What is shown.
+    check(port_text("vodka", "0.8.1") == L"VODKA 0.8.1", "shown: VODKA 0.8.1");
+    check(port_text("Other-Port", "0.8.1") == L"OTHER-PORT 0.8.1", "shown: OTHER-PORT 0.8.1");
+    check(port_text("other-port", "") == L"OTHER-PORT", "without a version: the name alone");
+    check(port_text("", "").empty(), "nothing known: nothing shown");
+    wipe();
+    check(GetFileAttributesW(base.c_str()) == INVALID_FILE_ATTRIBUTES, "(the made-up checkouts are gone again)");
+    if (argc > 2) {
+        std::wstring name_from, version_from;
+        const std::string name = port_name_for(argv[2], &name_from), version = port_version_for(argv[2], &version_from);
+        std::printf("    %s: %s (its name from %s; its version from %s)\n", utf8(argv[2]).c_str(),
+                    utf8(port_text(name, version)).c_str(), utf8(name_from).c_str(),
+                    version.empty() ? "nowhere" : utf8(version_from).c_str());
+        check(!name.empty() && !version.empty(), "the named vodka.exe's port and version are found");
     }
 }
 
@@ -4820,12 +5152,34 @@ void test_classify(int argc, wchar_t** argv)
         wic->Release();
 }
 
+// One of VODKA's notices other than its shader progress, uw x uh of its
+// units: a dark panel with two lines of text, where the progress would be.
+RECT fake_other(HDC dc, int w, int h, int uw, int uh)
+{
+    const double s = std::max(0.64 * h / 720.0, 11.0 / 13.5);
+    const int cw = int(std::lround(uw * s)), ch = int(std::lround(uh * s));
+    const RECT r{(w - cw) / 2, int(std::lround(13.0 * h / 720.0)), (w - cw) / 2 + cw,
+                 int(std::lround(13.0 * h / 720.0)) + ch};
+    HBRUSH fill = CreateSolidBrush(RGB(16, 15, 17));
+    FillRect(dc, &r, fill);
+    DeleteObject(fill);
+    HFONT f = make_font(int(std::lround(14.5 * s)), L"Arial", FW_BOLD);
+    HGDIOBJ was = SelectObject(dc, f);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(245, 242, 238));
+    SetTextAlign(dc, TA_CENTER | TA_TOP | TA_NOUPDATECP);
+    TextOutW(dc, w / 2, r.top + int(9 * s), L"VRAM nearly full, 11.2 GB", 25);
+    SelectObject(dc, was);
+    DeleteObject(f);
+    return r;
+}
+
 // A card as VODKA draws it (unsmoothed): 400 x 90 of its units, 0.64 x
-// h/720 pixels each, 13 x h/720 from the top, centred (or `shift` aside);
-// its bar `ready` percent along.
+// h/720 pixels each (11/13.5 at least), 13 x h/720 from the top, centred (or
+// `shift` aside); its bar `ready` percent along.
 RECT fake_card(HDC dc, int w, int h, int ready, int shift = 0)
 {
-    const double s = 0.64 * h / 720.0;
+    const double s = std::max(0.64 * h / 720.0, 11.0 / 13.5);
     const int cw = int(std::lround(400 * s)), ch = int(std::lround(90 * s));
     const int x = (w - cw) / 2 + shift, y = int(std::lround(13.0 * h / 720.0));
     HBRUSH fill = CreateSolidBrush(RGB(16, 15, 17));
@@ -4854,7 +5208,7 @@ RECT fake_card(HDC dc, int w, int h, int ready, int shift = 0)
     SetTextColor(dc, RGB(168, 159, 150));
     SetTextAlign(dc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
     wchar_t sub[64];
-    swprintf_s(sub, L"%d of 94,585 pipelines ready", ready * 945);
+    swprintf_s(sub, L"%d of 95,000 pipelines ready", ready * 945);
     TextOutW(dc, x + pad, y + int(40 * s), sub, int(std::wcslen(sub)));
     SelectObject(dc, old_font);
     DeleteObject(title);
@@ -4932,6 +5286,7 @@ void test_cards()
             check(found && std::abs(c.x - want.left) <= 1 && std::abs(c.y - want.top) <= 1 &&
                       std::abs(c.w - (want.right - want.left)) <= 1 && std::abs(c.h - (want.bottom - want.top)) <= 1,
                   what);
+            check(c.progress, "it is told as the shader progress");
             if (g == 2) {
                 Look look;
                 check(classify(d.bits, d.w, d.h, size_t(d.w) * 4, &look) == Screen::Start,
@@ -4995,12 +5350,89 @@ void test_cards()
               "inside: as the game shows it");
         check(orange_in(menu.bits, 2560, r) == orange_in(game.bits, 2560, want) && orange_in(menu.bits, 2560, r) > 0,
               "its bar as long as the game's");
+        check(!keep_card(game.bits, game.w, game.h, c), "kept again as it was: it doesn't look different");
+        fake_card(game.dc, 2560, 1440, 65);
+        GdiFlush();
+        check(keep_card(game.bits, game.w, game.h, c), "one percent on: it looks different");
+        Card taller = c;
+        taller.h += 26;
+        check(keep_card(game.bits, game.w, game.h, taller), "another size: it looks different");
         drop_card();
         const RECT none = draw_card(menu);
         check(IsRectEmpty(&none), "dropped: nothing drawn");
+        check(keep_card(game.bits, game.w, game.h, c), "after that, back: it looks different");
+        drop_card();
         game.free();
         menu.free();
     }
+}
+
+// start_menu_test wait: which of VODKA's notices Start game waits for, and
+// until when, over pictures at made-up times.
+void test_wait()
+{
+    // The progress by its size, as VODKA lays it out: its heights in units
+    // (checking; counts and bar; with a detail line; with a warning; both),
+    // on the window's own size and from 720 lines stretched to it.
+    const int heights[] = {54, 90, 110, 116, 136};
+    for (const int h : {600, 720, 768, 1080, 1371, 1440, 2160}) {
+        const double unit = std::max(0.64 * h / 720.0, 11.0 / 13.5), stretched = 11.0 / 13.5 * std::max(h, 720) / 720.0;
+        bool all = true, others = false;
+        for (const double u : {unit, stretched}) {
+            for (const int uh : heights)
+                all = all && is_progress(int(std::lround(400 * u)), int(std::lround(uh * u)), h);
+            for (const int uw : {200, 330, 400, 460, 600})   // the limiter bar
+                others = others || is_progress(int(std::lround(uw * u)), int(std::lround(38 * u)), h);
+            for (const int uw : {600, 640, 734, 768})   // warnings, one line and two
+                for (const int uh : {74, 94})
+                    others = others || is_progress(int(std::lround(uw * u)), int(std::lround(uh * u)), h);
+        }
+        char what[160];
+        std::snprintf(what, sizeof(what), "%d lines: every shader progress told, no limiter bar or warning taken for it", h);
+        check(all && !others, what);
+    }
+    check(is_progress(512, 116, 1440) && is_progress(512, 141, 1440) && is_progress(512, 70, 1440) &&
+              is_progress(512, 115, 1440),
+          "the sizes the game's runs logged at 2560x1440: 512 x 70, 115, 116 and 141");
+
+    // Its time, a picture every 250 ms.
+    ProgressWait p;
+    check(p.gone(50000) && !p.holds(50000), "never seen: nothing to wait for");
+    uint64_t now = 100000;
+    p.picture(now, true, true);
+    check(p.holds(now), "seen: waited for");
+    p.picture(now += 250, false, false);
+    check(p.holds(now), "missing from one picture: still waited for");
+    p.picture(now += 250, false, false);
+    p.picture(now += 250, false, false);
+    check(p.holds(now), "0.75 s without it: still waited for");
+    p.picture(now += 250, false, false);
+    check(p.gone(now) && !p.holds(now), "a second without it: gone");
+    p.picture(now += 250, true, true);
+    check(p.holds(now), "back: waited for again");
+    p.picture(now += 7000, false, false);
+    check(p.holds(now), "one picture without it after 7 s without pictures (the game minimised): not gone yet");
+    p.picture(now += 250, false, false);
+    check(!p.holds(now), "a second one: gone");
+    p.picture(now += 250, true, true);
+    bool held = true;
+    for (int i = 0; i < 4 * 3600; ++i) {   // an hour, a pipeline ready every 100 s
+        p.picture(now += 250, true, i % 400 == 0);
+        held = held && p.holds(now);
+    }
+    check(held, "an hour of it, something ready every 100 s: waited for all along");
+    const uint64_t still = p.moved;
+    while (p.holds(now) && now < still + 400000)
+        p.picture(now += 250, true, false);
+    std::printf("    the same for %.2f s\n", double(now - still) / 1000.0);
+    check(now - still >= 180000 && now - still <= 180250, "the same for 3 minutes: stuck, no longer waited for");
+    p.picture(now += 250, true, true);
+    check(p.holds(now), "it moves again: waited for again");
+    p.picture(now += 250, false, false);
+    p.picture(now += 250, false, false);
+    p.picture(now += 600, false, false);
+    p.picture(now += 400000, true, false);
+    check(p.holds(now), "back much later: a new one, not one stuck since then");
 }
 
 // start_menu_test card <yes|no> <pictures>: VODKA's card found in pictures
@@ -5029,8 +5461,10 @@ void test_card(int argc, wchar_t** argv)
 }
 
 // start_menu_test cardlook <folder> <picture of the game with VODKA's card>
-// <out.bmp>: the menu at the picture's size, Start game lit, with the card.
-void test_card_look(const std::wstring& folder, const std::wstring& picture, const std::wstring& out)
+// <out.bmp> [loading]: the menu at the picture's size, Start game lit, with
+// the card; loading: while Start game waits for it, as the player has the
+// menu (its playthrough, Manage Mods' row, the port).
+void test_card_look(const std::wstring& folder, const std::wstring& picture, const std::wstring& out, bool loading)
 {
     g_folder = folder;
     IWICImagingFactory* wic = nullptr;
@@ -5050,7 +5484,13 @@ void test_card_look(const std::wstring& folder, const std::wstring& picture, con
     Art a;
     check(art_init(a) && a.picture, "the picture loads");
     check(art_size(a, w, h), "the picture covers the window");
-    draw_menu(a, View{Mode::Menu, 0, 0});
+    if (loading) {
+        g_port = L"VODKA 0.8.1";
+        g_line = L"Playthrough 1  \u00b7  A Quiet Beginning  \u00b7  12%";
+        draw_menu(a, View{Mode::Starting, 0, 3, rows_with(true, true)});
+    } else {
+        draw_menu(a, View{Mode::Menu, 0, 0});
+    }
     const RECT r = draw_card(a.back);
     check(r.left == c.x && r.top == c.y && r.right == c.x + c.w && r.bottom == c.y + c.h,
           "the card is drawn where the game has it");
@@ -5120,7 +5560,6 @@ void reset_holds()
     g_front_was.store(nullptr);
     g_pad_was.store(nullptr);
     g_press_until.store(0);
-    g_press_pad.store(-1);
 }
 
 void test_imports()
@@ -5162,16 +5601,10 @@ void test_imports()
     check(keys_through_imports(VK_SHIFT) == 0 && keys_through_imports(VK_LBUTTON) == 0, "pressing: nothing else");
     check(front_through_imports() == real, "pressing: the real window in front");
     check(pad_through_imports(0, &st) == ERROR_SUCCESS && st.Gamepad.wButtons == 0, "pressing Enter: no A");
-    g_press_pad.store(0);   // pressing with the controller
-    check(keys_through_imports(VK_RETURN) == 0, "pressing with the controller: Enter reads up");
-    check(pad_through_imports(0, &st) == ERROR_SUCCESS && st.Gamepad.wButtons == XINPUT_GAMEPAD_A &&
-              st.dwPacketNumber != held_packet,
-          "pressing with the controller: A down alone, a new packet");
     Sleep(350);
     check(keys_through_imports(VK_RETURN) == 0 && pad_through_imports(0, &st) == ERROR_SUCCESS &&
               st.Gamepad.wButtons == 0 && st.dwPacketNumber == held_packet && front_through_imports() == held,
           "after the press: held again");
-    g_press_pad.store(-1);
 
     // Another mod points an entry elsewhere after this one: it stays, passing through.
     g_other_was.store(reinterpret_cast<KeyFn>(*keys.front()));
@@ -5205,6 +5638,12 @@ struct FakeGame {
     int fronts_ours = 0;   // GetForegroundWindow answers naming this program, while the menu was up
     bool resized = false;  // moved and made bigger at 0.5 s, as the game going full screen
     uint64_t card_from = 0, card_until = 0;   // VODKA's card at the top between these ages (ms); never if 0
+    uint64_t gap_from = 0, gap_until = 0;     // but not between these
+    int card_still = -1;        // its bar stands at this percent; -1: it grows
+    bool card_other = false;    // a warning of VODKA's in its place
+    uint64_t dark_from = 0, dark_until = 0;   // the whole picture black between these ages, as on a locked PC
+    bool dark_drawn = false;
+    uint64_t loaded_at = 0;     // the age at which Enter or A reached it
     bool card_drawn = false;
     RECT card_at{};
     uint64_t start_at = 1500;   // the start screen at this age (ms)
@@ -5212,10 +5651,26 @@ struct FakeGame {
     std::vector<std::wstring> saves_at_start, saves_at_load;   // when the start screen came, when it loaded
 } g_fake;
 
+bool fake_card_now(uint64_t age)
+{
+    return g_fake.card_until && age >= g_fake.card_from && age < g_fake.card_until &&
+           !(age >= g_fake.gap_from && age < g_fake.gap_until);
+}
+
+bool fake_dark_now(uint64_t age)
+{
+    return age >= g_fake.dark_from && age < g_fake.dark_until;
+}
+
 void fake_draw(HWND hwnd, HDC dc)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
+    const uint64_t age = GetTickCount64() - g_fake.born;
+    if (fake_dark_now(age)) {
+        FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        return;
+    }
     HBRUSH b = CreateSolidBrush(g_fake.phase == 0 ? RGB(0, 0, 0) : RGB(34, 34, 46));
     FillRect(dc, &rc, b);
     DeleteObject(b);
@@ -5229,9 +5684,29 @@ void fake_draw(HWND hwnd, HDC dc)
     }
     if (g_fake.phase == 1)
         fake_prompts(dc, rc.right, rc.bottom);
-    const uint64_t age = GetTickCount64() - g_fake.born;
-    if (g_fake.card_until && age >= g_fake.card_from && age < g_fake.card_until)
-        g_fake.card_at = fake_card(dc, rc.right, rc.bottom, int(std::min<uint64_t>(99, (age - g_fake.card_from) / 50)));
+    if (fake_card_now(age) && g_fake.card_other)
+        g_fake.card_at = fake_other(dc, rc.right, rc.bottom, 640, 94);
+    else if (fake_card_now(age))
+        g_fake.card_at = fake_card(dc, rc.right, rc.bottom,
+                                   g_fake.card_still >= 0 ? g_fake.card_still
+                                                          : int(std::min<uint64_t>(99, (age - g_fake.card_from) / 50)));
+}
+
+// Drawn aside, then put on the window in one piece, as a game shows whole
+// pictures: drawn there step by step, a picture taken meanwhile could catch its
+// card without its text, and count as the progress having moved.
+void fake_paint(HWND hwnd, HDC dc)
+{
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    HDC aside = CreateCompatibleDC(dc);
+    HBITMAP picture = CreateCompatibleBitmap(dc, std::max(1L, rc.right), std::max(1L, rc.bottom));
+    HGDIOBJ was = SelectObject(aside, picture);
+    fake_draw(hwnd, aside);
+    BitBlt(dc, 0, 0, rc.right, rc.bottom, aside, 0, 0, SRCCOPY);
+    SelectObject(aside, was);
+    DeleteObject(picture);
+    DeleteDC(aside);
 }
 
 LRESULT CALLBACK fake_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -5260,12 +5735,15 @@ LRESULT CALLBACK fake_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (pid == GetCurrentProcessId() && !pressing())
                 ++g_fake.fronts_ours;
         }
-        const bool card_now = g_fake.card_until && age >= g_fake.card_from && age < g_fake.card_until;
-        if (card_now || card_now != g_fake.card_drawn) {   // its bar grows; drawn away when it ends
+        const bool card_now = fake_card_now(age), dark_now = fake_dark_now(age);
+        if (card_now || card_now != g_fake.card_drawn || dark_now != g_fake.dark_drawn) {   // its bar grows; drawn away when it ends
             g_fake.card_drawn = card_now;
+            g_fake.dark_drawn = dark_now;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         if (phase != g_fake.phase) {
+            if (phase == 2)
+                g_fake.loaded_at = age;
             if (!g_fake.saves_dir.empty())
                 (phase == 1 ? g_fake.saves_at_start : g_fake.saves_at_load) = story_saves_in(g_fake.saves_dir);
             g_fake.phase = phase;
@@ -5277,10 +5755,12 @@ LRESULT CALLBACK fake_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
-        fake_draw(hwnd, dc);
+        fake_paint(hwnd, dc);
         EndPaint(hwnd, &ps);
         return 0;
     }
+    case WM_ERASEBKGND:
+        return 1;   // WM_PAINT covers it all
     case WM_PRINTCLIENT:
         fake_draw(hwnd, reinterpret_cast<HDC>(wp));
         return 0;
@@ -5326,8 +5806,12 @@ HWND wait_for_menu(uint64_t ms)
 {
     const uint64_t until = GetTickCount64() + ms;
     while (GetTickCount64() < until) {
-        if (HWND w = FindWindowW(kWindowClass, nullptr))
-            return w;
+        for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, kWindowClass, nullptr)) != nullptr;) {
+            DWORD pid = 0;   // this program's own: other tests may run at the same time
+            GetWindowThreadProcessId(w, &pid);
+            if (pid == GetCurrentProcessId())
+                return w;
+        }
         Sleep(20);
     }
     return nullptr;
@@ -5401,8 +5885,7 @@ void test_stage(const std::wstring& folder, const std::wstring& log)
     g_test_cloak = true;
     reset_holds();
     // From a test copy with Manage Mods' build beside this program, it is
-    // loaded first, as VISE loads it: a dry run of sm_drive's mods steps
-    // against the real page.
+    // loaded first, as VISE loads it: a dry run against the real page.
     const std::wstring mm_file = folder_of(module_path(nullptr)) + L"\\plugins\\ManageMods.asi";
     if (GetFileAttributesW(mm_file.c_str()) != INVALID_FILE_ATTRIBUTES && use_test_copy())
         std::printf("stage: Manage Mods' build %s\n", LoadLibraryW(mm_file.c_str()) ? "loaded" : "didn't load");
@@ -5431,8 +5914,245 @@ void test_stage(const std::wstring& folder, const std::wstring& log)
 void test_mods_flow(const std::wstring& folder, const std::wstring& which, POINT at);
 void test_mods_real(const std::wstring& folder, POINT at);
 
+template <typename F>
+bool wait_until(F done, uint64_t ms);
+
+// start_menu_test flow <folder> wait...: Start game while VODKA's shader
+// progress is up at the stand-in game's top, from 0.3 s to 7 s.
+//   wait        "Loading" and no A while the progress is up; A once it has gone.
+//   wait-blink  it is out of the picture for 0.6 s meanwhile: no A then.
+//   wait-back   Esc meanwhile: the menu, and no A once the progress has
+//               gone; Start game again starts at once.
+//   wait-quit   Alt+F4 meanwhile closes the game, not started.
+//   wait-stuck  the progress never changes: A after the limit (here 4 s).
+//   wait-other  a warning of VODKA's in its place: not waited for.
+//   wait-dark   the picture is black for 2.5 s meanwhile (a locked PC): the
+//               menu stays and waits on.
+//   wait-lost   the game's picture can't be taken for 11.5 s meanwhile, with
+//               nobody at the game (a locked PC): the menu waits on.
+//   wait-fails  the same with the game in front: the menu steps aside after
+//               10 s.
+//   wait-late   no start screen for longer than the limit (here 2 s), the
+//               progress up: the menu stays.
+//   wait-none   the same without the progress: the menu steps aside.
+//   wait-race   no progress, Esc 0 to 16 ms after Enter, again and again:
+//               the menu is back and the game not started, or the game
+//               starts and the menu says so; never the one with the other.
+BOOL WINAPI no_picture(HWND, HDC, UINT)
+{
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+void test_wait_flow(const std::wstring& folder, const std::wstring& which, POINT at)
+{
+    g_folder = folder;
+    g_any_front = true;
+    reset_holds();
+    const bool back = which == L"wait-back", quit = which == L"wait-quit",
+               stuck = which == L"wait-stuck", other = which == L"wait-other", late = which == L"wait-late",
+               none = which == L"wait-none", lost = which == L"wait-lost", fails = which == L"wait-fails";
+    g_fake.card_from = 300;
+    g_fake.card_until = none ? 0 : 7000;
+    if (which == L"wait-blink") {
+        g_fake.gap_from = 4000;
+        g_fake.gap_until = 4600;
+    } else if (which == L"wait-dark") {
+        g_fake.dark_from = 3500;
+        g_fake.dark_until = 6000;
+        g_fake.card_until = 8000;
+    } else if (lost || fails) {
+        g_fake.card_until = lost ? 17000 : 30000;
+    } else if (stuck) {
+        g_fake.card_still = 40;
+        g_fake.card_until = 30000;
+        g_progress_stuck_ms = 4000;
+    } else if (other) {
+        g_fake.card_other = true;
+        g_fake.card_until = 30000;
+    } else if (late || none) {
+        g_fake.start_at = late ? 6000 : 60000;
+        g_no_start_ms = 2000;
+    }
+    HANDLE game = CreateThread(nullptr, 0, &fake_game_thread, &at, 0, nullptr);
+    HANDLE menu = CreateThread(nullptr, 0, &run_thread, nullptr, 0, nullptr);
+    const HWND w = wait_for_menu(8000);
+    check(w != nullptr, "the menu comes up over the game's window");
+    if (!w)
+        return;
+    auto age = [] { return GetTickCount64() - g_fake.born; };
+    auto until_age = [&](uint64_t ms) {
+        while (age() < ms)
+            Sleep(10);
+    };
+    auto waiting = [&] {   // Start game asked for, nothing pressed, the menu there
+        return IsWindow(w) && g_ui.mode == Mode::Starting && g_start.load() == kAsked && g_fake.phase != 2;
+    };
+    char what[200];
+    if (!none)
+        check(wait_until([&] { return !IsRectEmpty(&g_ui.card) && g_fake.resized; }, 4000), "VODKA's notice is in the menu");
+    if (late || none)
+        until_age(1200);
+    else
+        check(wait_until([] { return g_seen_start.load(); }, 5000), "(the start screen is up)");
+    post_key(w, VK_RETURN);
+    const uint64_t asked = age();
+    if (other) {
+        check(wait_until([] { return g_fake.phase == 2; }, 3000) && !IsRectEmpty(&g_fake.card_at),
+              "a warning in the progress's place isn't waited for: the game starts");
+        check(g_fake.loaded_at - asked < 1500, "at once");
+    } else if (none) {
+        check(wait_until([&] { return !IsWindow(w); }, 6000), "no start screen and no progress: the menu steps aside");
+        check(age() - asked >= 1900, "after the limit");
+        check(g_fake.phase == 0 && !g_holding.load(), "nothing pressed; the game's input is let go");
+    } else {
+        check(wait_until(waiting, 1000), "Enter: Start game, loading");
+        if (stuck) {
+            until_age(4000);
+            check(waiting(), "the progress up: it waits");
+            check(wait_until([] { return g_fake.phase == 2; }, 4000), "the progress the same for the limit: the game starts");
+            std::snprintf(what, sizeof(what), "4 s after it last changed, with it still up (%.2f s)", g_fake.loaded_at / 1000.0);
+            check(g_fake.loaded_at >= 4500 && g_fake.loaded_at <= 6500 && fake_card_now(age()), what);
+        } else {
+            until_age(3400);
+            check(waiting() && !IsRectEmpty(&g_ui.card), "the progress up: it waits, the card in the menu");
+            post_key(w, VK_DOWN);
+            post_key(w, VK_RETURN);
+            Sleep(150);
+            check(waiting() && g_ui.selected == 0, "Down and Enter do nothing meanwhile");
+        }
+        if (which == L"wait-blink") {
+            until_age(4550);
+            check(waiting(), "the progress out of the picture for 0.55 s: it still waits");
+        }
+        if (which == L"wait-dark") {
+            until_age(5900);
+            check(waiting(), "the picture black for 2.4 s: the menu is still there and waits");
+        }
+        if (lost || fails) {
+            const auto slots = import_slots(GetModuleHandleW(nullptr), "user32.dll", "PrintWindow", nullptr);
+            check(slots.size() == 1, "(the program's entry for PrintWindow)");
+            void* const was = slots.empty() ? nullptr : *slots[0];
+            const uint64_t from = age();
+            g_any_front = fails;
+            if (was)
+                set_slot(slots[0], reinterpret_cast<void*>(&no_picture));
+            if (fails) {
+                check(wait_until([&] { return !IsWindow(w); }, 14000), "no picture of the game in front: the menu steps aside");
+                std::snprintf(what, sizeof(what), "after 10 s (%.2f s)", (age() - from) / 1000.0);
+                check(age() - from >= 9900 && age() - from <= 11500, what);
+                check(g_fake.phase == 1 && !g_holding.load(), "nothing pressed; the game's input is let go");
+            } else {
+                until_age(from + 11500);
+                check(waiting(), "no picture for 11.5 s, nobody at the game: the menu is still there and waits");
+            }
+            if (was)
+                set_slot(slots[0], was);
+            if (lost) {
+                Sleep(600);
+                g_any_front = true;
+                Sleep(300);
+                check(waiting() && !IsRectEmpty(&g_ui.card), "somebody is back: it waits on, the card in the menu");
+            }
+        }
+        if (late) {
+            until_age(5800);
+            check(waiting() && g_fake.phase == 0, "no start screen for 4 s, twice the limit, the progress up: it waits");
+        }
+        if (quit) {
+            PostMessageW(w, WM_SYSKEYDOWN, VK_F4, 1 | (1 << 29));
+            check(wait_until([] { return g_fake.closed; }, 3000), "Alt+F4: the game closes");
+            check(g_fake.phase == 1 && g_start.load() == kNotAsked, "it wasn't started");
+        }
+        if (back) {
+            post_key(w, VK_ESCAPE);
+            check(wait_until([] { return g_ui.mode == Mode::Menu; }, 1000) && g_ui.selected == 0 &&
+                      g_start.load() == kNotAsked,
+                  "Esc: the menu again, Start game lit");
+            post_key(w, VK_DOWN);
+            check(wait_until([] { return g_ui.selected == 1; }, 1000), "Down moves again");
+            post_key(w, VK_UP);
+            check(wait_until([] { return g_ui.selected == 0; }, 1000), "Up: Start game");
+        }
+        if (back) {
+            until_age(g_fake.card_until + 2500);
+            check(IsWindow(w) && g_ui.mode == Mode::Menu && g_fake.phase == 1 && IsRectEmpty(&g_ui.card),
+                  "the progress has gone: nothing is pressed for the game by itself");
+            post_key(w, VK_RETURN);
+            const uint64_t again = age();
+            check(wait_until([] { return g_fake.phase == 2; }, 4000) && g_fake.loaded_at - again < 1000,
+                  "Start game again: the game starts at once");
+        }
+        if (!stuck && !quit && !back && !fails) {
+            until_age(g_fake.card_until - 100);
+            check(waiting(), "as long as the progress is up: nothing pressed");
+            check(wait_until([] { return g_fake.phase == 2; }, 6000), "the progress has gone: the game starts");
+            std::snprintf(what, sizeof(what), "a second after it, not much later (%.2f s)",
+                          (double(g_fake.loaded_at) - double(g_fake.card_until)) / 1000.0);
+            check(g_fake.loaded_at >= g_fake.card_until + 700 && g_fake.loaded_at <= g_fake.card_until + 2500, what);
+        }
+    }
+    check(wait_until([&] { return !IsWindow(w); }, 8000), "the menu has gone");
+    check(!g_holding.load(), "the game's input is let go");
+    if (g_fake.wnd)
+        PostMessageW(g_fake.wnd, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(menu, 8000) == WAIT_OBJECT_0, "the menu's thread has ended");
+    check(WaitForSingleObject(game, 3000) == WAIT_OBJECT_0, "the stand-in game's thread has ended");
+    CloseHandle(menu);
+    CloseHandle(game);
+}
+
+void test_wait_race(const std::wstring& folder, POINT at)
+{
+    g_folder = folder;
+    g_any_front = true;
+    reset_holds();
+    HANDLE game = CreateThread(nullptr, 0, &fake_game_thread, &at, 0, nullptr);
+    HANDLE menu = CreateThread(nullptr, 0, &run_thread, nullptr, 0, nullptr);
+    const HWND w = wait_for_menu(8000);
+    check(w != nullptr && wait_until([] { return g_seen_start.load(); }, 5000), "(the menu and the start screen are up)");
+    if (!w)
+        return;
+    int back = 0, tries = 0;
+    bool wrong = false, started = false;
+    for (int round = 0; round < 40 && !started && !wrong; ++round) {
+        ++tries;
+        post_key(w, VK_RETURN);
+        Sleep(DWORD((round * 7 + GetCurrentProcessId() / 4) % 17));   // the first picture after Enter takes some 10 ms
+        post_key(w, VK_ESCAPE);
+        Sleep(120);
+        const bool menu_back = g_ui.mode == Mode::Menu;
+        if (menu_back) {
+            ++back;
+            Sleep(200);   // a press would have reached the stand-in game by now (it looks every 30 ms)
+            wrong = g_fake.phase != 1 || g_ui.mode != Mode::Menu;
+        } else {
+            started = wait_until([] { return g_fake.phase == 2; }, 3000);
+            wrong = !started;
+        }
+    }
+    std::printf("    %d tries: Esc in time %d, the game started %d\n", tries, back, started ? 1 : 0);
+    check(!wrong, "each time either the menu again or the game started, never both");
+    check(started, "in the end the game started");
+    check(wait_until([&] { return !IsWindow(w); }, 8000) && !g_holding.load(), "the menu has gone, the game's input let go");
+    if (g_fake.wnd)
+        PostMessageW(g_fake.wnd, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(menu, 8000) == WAIT_OBJECT_0 && WaitForSingleObject(game, 3000) == WAIT_OBJECT_0,
+          "both threads have ended");
+    CloseHandle(menu);
+    CloseHandle(game);
+}
+
 void test_flow(const std::wstring& folder, const std::wstring& which, POINT at)
 {
+    if (which == L"wait-race") {
+        test_wait_race(folder, at);
+        return;
+    }
+    if (which.compare(0, 4, L"wait") == 0) {
+        test_wait_flow(folder, which, at);
+        return;
+    }
     if (which.compare(0, 4, L"mods") == 0) {
         test_mods_flow(folder, which, at);
         return;
@@ -5493,33 +6213,24 @@ void test_flow(const std::wstring& folder, const std::wstring& which, POINT at)
             post_mouse(w, WM_LBUTTONDOWN, row_point(2));
             post_mouse(w, WM_LBUTTONUP, row_point(2));
         } else {
-            set_buttons(XINPUT_GAMEPAD_A);   // held from before the menu saw the controller
+            // A controller does nothing in the menu (1.6.0), and doesn't reach the start screen behind it.
+            check(wait_until([] { return g_seen_start.load(); }, 5000), "(the start screen is up)");
             g_pad_was.store(&scripted_pad);
-            g_ui.pad.read = &scripted_pad;
-            Sleep(1200);   // an empty slot is asked once a second
-            check(g_ui.pad.connected[0], "the controller is seen");
-            check(g_ui.mode == Mode::Menu, "A already held when the controller is first seen: no press");
-            set_buttons(0);
-            Sleep(80);
-            set_buttons(XINPUT_GAMEPAD_DPAD_DOWN);
-            Sleep(80);
-            set_buttons(0);
-            Sleep(80);
-            check(g_ui.selected == 1, "D-pad down: Settings");
-            set_buttons(XINPUT_GAMEPAD_DPAD_UP);
-            Sleep(80);
-            set_buttons(0);
-            Sleep(80);
-            check(g_ui.selected == 0, "D-pad up: Start game");
-            set_buttons(XINPUT_GAMEPAD_A);
-            Sleep(80);
-            set_buttons(0);
-            Sleep(80);
-            check(g_ui.mode == Mode::Starting && g_press_pad.load() == 0, "A: Start game, with controller 1");
+            for (const int b : {XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_B}) {
+                set_buttons(WORD(b));
+                Sleep(250);
+                set_buttons(0);
+                Sleep(80);
+            }
+            check(g_ui.mode == Mode::Menu && g_ui.selected == 0 && IsWindow(w), "a controller: nothing in the menu");
+            check(g_fake.phase == 1 && !g_fake.closed, "nor in the game behind it");
+            post_key(w, VK_RETURN);
+            Sleep(120);
+            check(g_ui.mode == Mode::Starting, "Enter: Start game");
             const uint64_t until = GetTickCount64() + 15000;
             while (GetTickCount64() < until && (IsWindow(w) || g_fake.phase != 2))
                 Sleep(50);
-            check(g_fake.phase == 2, "the stand-in game got A from controller 1 on its start screen");
+            check(g_fake.phase == 2, "the stand-in game got Enter on its start screen");
             check(!IsWindow(w), "the menu has stepped aside");
             check(!g_holding.load(), "the game's input is let go");
             if (g_fake.wnd)
@@ -5647,6 +6358,8 @@ struct StandInLog {
     int32_t button_downs, button_ups, last_button;
     int32_t wheel_notches, wheel_x, wheel_y;
     int32_t pad_calls, pad_held_calls, last_pad_buttons, last_lx, last_ly;
+    int32_t buttons;   // what ManageModsStartButtons answers (1.7.0)
+    int32_t aways;     // told that the menu's window lost the keyboard (1.7.0)
 };
 
 // The stand-in, loaded into this process as VISE loads Manage Mods.
@@ -5694,8 +6407,8 @@ void post_wheel(HWND w, int delta, POINT client)
 // start_menu_test flow <folder> mods|mods-old|mods-late: the Manage Mods row
 // and page with the stand-in Manage Mods.
 //   mods       the row (Start game still first and lit), the page opened by
-//              the controller's A and by Enter, everything the menu tells
-//              it, closed back to the menu (B, O), Save & Restart (Q): the
+//              a click and by Enter, everything the menu tells
+//              it, closed back to the menu (O), Save & Restart (Q): the
 //              game closed, the menu gone.
 //   mods-old   a Manage Mods answering API 2: no row; Quit as before.
 //   mods-late  Manage Mods loaded after the menu came up: the row comes,
@@ -5757,7 +6470,7 @@ void test_mods_flow(const std::wstring& folder, const std::wstring& which, POINT
     } else {
         check(g_ui.rows.n == 4 && g_ui.rows.kind[0] == kRowStart && g_ui.rows.kind[1] == kRowSettings &&
                   g_ui.rows.kind[2] == kRowMods && g_ui.rows.kind[3] == kRowQuit,
-              "the rows: Start game, Settings, Manage Mods, Quit");
+              "the rows: Start game, Settings, Mods, Quit");
         post_key(w, VK_DOWN);
         Sleep(120);
         check(g_ui.selected == 1, "Down: Settings");
@@ -5784,35 +6497,22 @@ void test_mods_flow(const std::wstring& folder, const std::wstring& which, POINT
         Sleep(120);
         check(g_ui.selected == 2, "the pointer on Manage Mods: Manage Mods");
 
-        // The controller: A opens the page; while A stays down the page hears
-        // nothing held; X reaches it; B closes it.
-        g_pad_was.store(&scripted_pad);
-        g_ui.pad.read = &scripted_pad;
-        set_buttons(0);
-        Sleep(1200);   // an empty slot is asked once a second
-        check(g_ui.pad.connected[0], "the controller is seen");
-        set_buttons(XINPUT_GAMEPAD_A);
-        check(wait_until([] { return g_ui.mode == Mode::Mods; }, 1000), "A on Manage Mods: the page is open");
+        // The mouse: a click opens the page; the click that did isn't the page's. A controller tells it nothing.
+        post_mouse(w, WM_LBUTTONDOWN, row_point(2));
+        post_mouse(w, WM_LBUTTONUP, row_point(2));
+        check(wait_until([] { return g_ui.mode == Mode::Mods; }, 1000), "a click on Manage Mods: the page is open");
         check(s->opened == 1 && s->last_flags == 0 && s->last_window == w,
               "opened once, flags 0 (the menu's look), with the menu's window");
-        Sleep(250);
-        check(s->pad_calls >= 5 && s->pad_held_calls >= 5 && s->last_pad_buttons == XINPUT_GAMEPAD_A,
-              "while the A that opened it is down, the page is told so at every poll (it takes it as held)");
-        set_buttons(0);
-        Sleep(80);
-        set_buttons(XINPUT_GAMEPAD_X);
-        check(wait_until([&] { return s->last_pad_buttons == XINPUT_GAMEPAD_X; }, 500),
-              "A let go: X reaches the page");
-        set_buttons(0);
-        Sleep(80);
+        g_pad_was.store(&scripted_pad);
         set_buttons(XINPUT_GAMEPAD_B);
-        check(wait_until([] { return g_ui.mode == Mode::Menu; }, 1000), "B (the page closes): the menu again");
-        check(s->closed == 1 && g_ui.selected == 2, "the page freed; Manage Mods still lit");
-        Sleep(100);
-        check(g_ui.mode == Mode::Menu, "B still down in the menu: nothing happens");
+        Sleep(250);
         set_buttons(0);
+        check(s->pad_calls == 0 && s->button_downs == 0 && s->button_ups == 0 && g_ui.mode == Mode::Mods,
+              "neither that click nor a controller's buttons reach the page (1.6.0)");
+        post_key(w, 'O');
+        check(wait_until([] { return g_ui.mode == Mode::Menu; }, 1000), "O (the page closes): the menu again");
+        check(s->closed == 1 && g_ui.selected == 2, "the page freed; Manage Mods still lit");
         Sleep(80);
-        g_ui.pad.read = nullptr;   // the keyboard from here
 
         // The keyboard: Enter opens it; the Enter that did isn't the page's.
         post_key(w, VK_RETURN);
@@ -5859,6 +6559,32 @@ void test_mods_flow(const std::wstring& folder, const std::wstring& which, POINT
         PostMessageW(w, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(320, 220));
         PostMessageW(w, WM_RBUTTONUP, 0, MAKELPARAM(320, 220));
         check(wait_until([&] { return s->button_ups == 2; }, 500) && s->last_button == 1, "a right click: button 1");
+        const auto more_buttons = [w] {
+            PostMessageW(w, WM_MBUTTONDOWN, MK_MBUTTON, MAKELPARAM(330, 230));
+            PostMessageW(w, WM_MBUTTONUP, 0, MAKELPARAM(330, 230));
+            Sleep(80);
+        };
+        const auto side_button = [w](WORD which_one) {
+            PostMessageW(w, WM_XBUTTONDOWN, MAKEWPARAM(which_one == XBUTTON1 ? MK_XBUTTON1 : MK_XBUTTON2, which_one),
+                         MAKELPARAM(340, 240));
+            PostMessageW(w, WM_XBUTTONUP, MAKEWPARAM(0, which_one), MAKELPARAM(340, 240));
+            Sleep(80);
+        };
+        more_buttons();
+        side_button(XBUTTON1);
+        side_button(XBUTTON2);
+        check(s->button_downs == 2 && s->last_button == 1 && g_ui.mode == Mode::Mods,
+              "the mouse's other buttons: not told to a page that takes two (Manage Mods before 3.9.0) (1.7.0)");
+        s->buttons = 5;
+        more_buttons();
+        check(s->button_downs == 3 && s->last_button == 2 && s->last_x == 330, "to one that takes five: the wheel's is button 2");
+        side_button(XBUTTON1);
+        check(s->button_downs == 4 && s->last_button == 3 && s->last_x == 340, "the side ones: button 3");
+        side_button(XBUTTON2);
+        check(s->button_downs == 5 && s->last_button == 4 && s->button_ups == 2, "and button 4");
+        const int aways = s->aways;
+        SendMessageW(w, WM_KILLFOCUS, 0, 0);
+        check(s->aways == aways + 1 && g_ui.mode == Mode::Mods, "another window has the keyboard: told so (1.7.0)");
         post_wheel(w, 120, POINT{400, 300});
         check(wait_until([&] { return s->wheel_notches == 1; }, 500) && s->wheel_x == 400 && s->wheel_y == 300,
               "the wheel: a notch away from the user, where the pointer is");
@@ -5895,7 +6621,8 @@ void test_mods_flow(const std::wstring& folder, const std::wstring& which, POINT
 // VODKA's folders that the run script makes: <copy>\vodka\target\release\
 // holds this program and plugins\ManageMods.asi (Manage Mods' build), as
 // vodka.exe and VISE's plugins sit; <copy>\vodka\apps\larp\Cargo.toml says
-// version 0.8.1-copy; <copy>\mods holds FixtureMod.dll (turned on) and a
+// version 0.8.1-copy, <copy>\vodka\.git\config that it came from a repository
+// called other-port; <copy>\mods holds FixtureMod.dll (turned on) and a
 // copy of Start Menu with its modsettings.ini; <copy>\data and <copy>\local
 // are empty; <copy>\start-menu-test-copy.txt marks it. The test points
 // Manage Mods there (LARP_MODS_DIR, LARP_DATA_DIR, LOCALAPPDATA) and gives
@@ -5997,8 +6724,8 @@ int shot_whites(const Shot& s, double x0, double y0, double x1, double y1)
 //     left, the menu's picture around what it draws, the top middle left for
 //     VODKA's card. Esc closes it at once, nothing changed: so the Enter that
 //     opened it did nothing there (on a mod it shows its settings).
-//   - The controller's A opens it with the controller's hints, the A held
-//     taken as held; Down and Up; B closes it.
+//   - A controller does nothing, in the menu (1.6.0) and on the page (Manage
+//     Mods 3.8.0).
 //   - The keyboard: the page as the first time; Down and Up; Space turns
 //     FixtureMod off on the page, nothing saved; Esc asks first, Backspace
 //     goes back; Cancel saves nothing; Ok saves (FixtureMod.dll.disabled);
@@ -6037,8 +6764,9 @@ void test_mods_real(const std::wstring& folder, POINT at)
         Sleep(10);
     Sleep(400);
     check(g_ui.selected == 0 && g_ui.rows.n == 4 && g_ui.rows.kind[1] == kRowSettings && g_ui.rows.kind[2] == kRowMods,
-          "Start game lit; the rows: Start game, Settings, Manage Mods, Quit");
-    check(g_vodka_version == L"0.8.1-copy", "VODKA's version, from the copy's apps\\larp\\Cargo.toml: 0.8.1-copy");
+          "Start game lit; the rows: Start game, Settings, Mods, Quit");
+    check(g_port == L"OTHER-PORT 0.8.1-copy",
+          "the port, from the copy's .git\\config and apps\\larp\\Cargo.toml: OTHER-PORT 0.8.1-copy");
     const auto settle = [w] {
         Sleep(300);
         return window_shot(w);
@@ -6069,39 +6797,27 @@ void test_mods_real(const std::wstring& folder, POINT at)
           "Manage Mods lit");
     check(shot_whites(settle(), 0.01, 0.02, 0.17, 0.075) == 0, "the menu's picture is back (no page)");
 
-    // The controller.
+    // A controller.
     g_pad_was.store(&scripted_pad);
-    g_ui.pad.read = &scripted_pad;
-    set_buttons(0);
-    Sleep(1200);   // an empty slot is asked once a second
-    check(g_ui.pad.connected[0], "the controller is seen");
-    set_buttons(XINPUT_GAMEPAD_A);
-    check(wait_until([] { return g_ui.mode == Mode::Mods; }, 1000), "A on Manage Mods: the page is open");
-    const Shot by_pad = settle();
-    check(shot_diff(by_pad, fresh, 0, 0, 0.55, 0.85) == 0 && shot_diff(by_pad, fresh, 0.55, 0.9, 1, 1) > 50,
-          "opened by A: the same page, with the controller's buttons in its hints");
-    Sleep(250);
-    check(g_ui.mode == Mode::Mods && shot_diff(window_shot(w), by_pad) == 0,
-          "A still down: the page takes it as held (nothing happens)");
-    set_buttons(0);
-    Sleep(100);
     const auto pad_press = [&](WORD b) {
         set_buttons(b);
-        Sleep(70);
+        Sleep(150);
         set_buttons(0);
-        return settle();
+        Sleep(50);
     };
-    check(shot_diff(pad_press(XINPUT_GAMEPAD_DPAD_DOWN), by_pad, 0, 0.15, 0.55, 0.85) > 100,
-          "the controller's Down: the next mod lit");
-    check(shot_diff(pad_press(XINPUT_GAMEPAD_DPAD_UP), by_pad) == 0, "Up: the first mod lit again, as it was");
-    set_buttons(XINPUT_GAMEPAD_B);
+    pad_press(XINPUT_GAMEPAD_A);
+    check(g_ui.mode == Mode::Menu && g_ui.selected == 2, "a controller's A on Manage Mods: nothing");
+    post_key(w, VK_RETURN);
+    check(wait_until([] { return g_ui.mode == Mode::Mods; }, 1000), "Enter: the page");
+    const Shot by_keys = settle();
+    pad_press(XINPUT_GAMEPAD_DPAD_DOWN);
+    pad_press(XINPUT_GAMEPAD_A);
+    pad_press(XINPUT_GAMEPAD_B);
+    check(shot_diff(by_keys, fresh) == 0 && shot_diff(settle(), by_keys) == 0 && g_ui.mode == Mode::Mods,
+          "a controller does nothing on the page");
+    post_key(w, VK_ESCAPE);
     check(wait_until([] { return g_ui.mode == Mode::Menu; }, 1000) && g_ui.selected == 2,
-          "B, nothing changed: the page closes; Manage Mods lit");
-    Sleep(100);
-    check(g_ui.mode == Mode::Menu, "B still down in the menu: nothing happens");
-    set_buttons(0);
-    Sleep(80);
-    g_ui.pad.read = nullptr;   // the keyboard from here
+          "Esc, nothing changed: the page closes; Manage Mods lit");
 
     // The keyboard; the leave question; Cancel.
     post_key(w, VK_RETURN);
@@ -6132,8 +6848,7 @@ void test_mods_real(const std::wstring& folder, POINT at)
           "Backspace on the question: back to the page, as it was (but the note under the mod's info)");
     {
         const std::wstring shots = folder_of(g_copy) + L"\\out\\real-";
-        for (const auto& [name, s] : {std::pair<const wchar_t*, const Shot*>{L"fresh", &fresh}, {L"by-pad", &by_pad},
-                                      {L"turned", &turned}, {L"asked", &asked}, {L"backed", &backed}})
+        for (const auto& [name, s] : {std::pair<const wchar_t*, const Shot*>{L"fresh", &fresh}, {L"turned", &turned}, {L"asked", &asked}, {L"backed", &backed}})
             write_bmp(shots + name + L".bmp", s->px.data(), s->w, s->h);
     }
     post_key(w, VK_ESCAPE);
@@ -6324,8 +7039,8 @@ const wchar_t kManual[] = L"SARC0000~f3a9b4e1a0576c96";
 const wchar_t kAuto[] = L"SARC0015~f3ad35e1a05a7da0";
 
 // A made-up data folder (LARP_DATA_DIR) with saves like the game's:
-// Player, the settings, a manual save and an autosave of First
-// Impressions, and VODKA's leftovers. *game: the game's save folder.
+// Player, the settings, a manual save and an autosave of A Quiet
+// Beginning, and VODKA's leftovers. *game: the game's save folder.
 std::wstring fake_data(const wchar_t* leaf, std::wstring* game, uint64_t* now)
 {
     wchar_t temp[MAX_PATH] = {};
@@ -6336,11 +7051,11 @@ std::wstring fake_data(const wchar_t* leaf, std::wstring* game, uint64_t* now)
     *game = data + L"\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a";
     make_folders(*game);
     *now = unix_now();
-    fake_container(*game, L"Player~333dc56ddffd8ea0", 89, *now - 100, L"", "player");
-    fake_container(*game, L"SettingsProfileSettings~0b4e25fca06268d0", 20, *now - 100, L"", "settings");
-    fake_container(*game, kManual, 25, *now - 7200, L"First Impressions", "the manual save");
-    fake_container(*game, kAuto, 3014, *now - 700, L"(Autosave) An older one", "older");
-    fake_container(*game, kAuto, 3015, *now - 600, L"(Autosave) First Impressions", "the autosave");
+    fake_container(*game, L"Player~333dc56ddffd8ea0", 5, *now - 100, L"", "player");
+    fake_container(*game, L"SettingsProfileSettings~0b4e25fca06268d0", 3, *now - 100, L"", "settings");
+    fake_container(*game, kManual, 7, *now - 7200, L"A Quiet Beginning", "the manual save");
+    fake_container(*game, kAuto, 1214, *now - 700, L"(Autosave) An older one", "older");
+    fake_container(*game, kAuto, 1215, *now - 600, L"(Autosave) A Quiet Beginning", "the autosave");
     make_folders(*game + L"\\SARC0001~0123456789abcdef.gone");
     make_folders(*game + L"\\SARC0002~f3a9b4e1a0576c96.legacy");
     SetEnvironmentVariableW(L"LARP_DATA_DIR", data.c_str());
@@ -6363,9 +7078,38 @@ std::wstring title_in(const std::wstring& container)
     return read_save(container, &s) ? s.title : L"(unreadable)";
 }
 
+// A port's very first start (1.7.0): its title's folder is there, no saves
+// folder yet. Then the folder's gone too: nothing is made, no Saves row.
+void test_pt_first()
+{
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring root = std::wstring(temp) + L"start_menu_pt_first", data = root + L"\\data",
+                       title = data + L"\\7952987A";
+    remove_tree(root);
+    make_folders(title);
+    SetEnvironmentVariableW(L"LARP_DATA_DIR", data.c_str());
+    Store st;
+    check(load_store(st) && st.ready && st.list.size() == 1 && st.current == 1 && st.picked == 1 && st.game.empty(),
+          "a port's very first start: playthrough 1, no save folder of the game's yet (1.7.0)");
+    check(is_file(title + L"\\saves\\playthroughs\\playthroughs.ini") &&
+              is_folder(title + L"\\saves\\playthroughs\\1 - New story"),
+          "its folders made in the new saves folder");
+    check(line_for(*st.find(1)) == L"Playthrough 1  \u00b7  New story", "under Start game: Playthrough 1, New story");
+    const std::wstring game = title + L"\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a";
+    make_folders(game);
+    fake_container(game, kAuto, 1, unix_now(), L"(Autosave) A Quiet Beginning", "the first autosave");
+    check(load_store(st) && st.list.size() == 1 && st.game == game && st.find(1)->saves.size() == 1 &&
+              line_for(*st.find(1)) == L"Playthrough 1  \u00b7  A Quiet Beginning",
+          "the next start: the game's save folder and its first save found");
+    remove_tree(root);
+    check(!load_store(st) && !st.ready && !is_folder(data), "no folder of the port's at all: nothing made, no Saves row");
+}
+
 // start_menu_test pt-store: the playthroughs on a made-up data folder.
 void test_pt_store()
 {
+    test_pt_first();
     check(story_save_name(L"SARC0000~f3a9b4e1a0576c96") && story_save_name(L"sarc0015~F3AD35E1A05A7DA0"),
           "story saves: SARC..., ~ and 16 hex digits");
     check(!story_save_name(L"SARC0001~0123456789abcdef.gone") && !story_save_name(L"SARC0002~f3a9b4e1a0576c96.legacy") &&
@@ -6383,31 +7127,31 @@ void test_pt_store()
           "Playthrough 1: the saves there now; current and picked");
     check(is_file(home + L"\\playthroughs.ini") && has_text(index_text(st), "folders=named\r\n"),
           "playthroughs.ini made (folders=named: Start Menu Progress names the current one's folder too)");
-    check(st.find(1)->folder == L"1 - First Impressions" && is_folder(home + L"\\1 - First Impressions"),
-          "its folder: \"1 - First Impressions\" (its newest save's mission; no % yet)");
+    check(st.find(1)->folder == L"1 - A Quiet Beginning" && is_folder(home + L"\\1 - A Quiet Beginning"),
+          "its folder: \"1 - A Quiet Beginning\" (its newest save's mission; no % yet)");
     check(st.game == game, "the game's save folder found");
     const Playthrough* p1 = st.find(1);
     check(p1 && p1->saves.size() == 2, "its story saves: the manual save and the autosave (not Player, the settings, "
                                        "the leftovers)");
-    check(p1 && p1->newest() && p1->newest()->title == L"(Autosave) First Impressions" && p1->newest()->when == now - 600,
+    check(p1 && p1->newest() && p1->newest()->title == L"(Autosave) A Quiet Beginning" && p1->newest()->when == now - 600,
           "the newest: the autosave, from its newest version's header");
-    check(p1 && line_for(*p1) == L"Playthrough 1  \u00b7  First Impressions",
-          "under Start game: Playthrough 1, First Impressions (no % yet)");
-    put_file(home + L"\\1 - First Impressions\\progress.ini",
-             "; written by Start Menu Progress\r\n[progress]\r\nstory=50.49\r\noverall=46.64\r\ntime=" + std::to_string(now) +
+    check(p1 && line_for(*p1) == L"Playthrough 1  \u00b7  A Quiet Beginning",
+          "under Start game: Playthrough 1, A Quiet Beginning (no % yet)");
+    put_file(home + L"\\1 - A Quiet Beginning\\progress.ini",
+             "; written by Start Menu Progress\r\n[progress]\r\nstory=12.49\r\noverall=9.31\r\ntime=" + std::to_string(now) +
                  "\r\n");
     refresh(st);
     p1 = st.find(1);
     std::printf("    line: %s\n    page: %s\n", utf8(line_for(*p1)).c_str(), utf8(detail_for(*p1)).c_str());
-    check(line_for(*p1) == L"Playthrough 1  \u00b7  First Impressions  \u00b7  50%", "with its %: 50%");
-    check(detail_for(*p1) == L"First Impressions  \u00b7  50% story  \u00b7  " + when_text(now - 600),
-          "on the Saves page: 50% story (a whole number), the mission, when");
-    check(load_store(st) && st.list.size() == 1 && st.current == 1 && st.find(1)->story > 50.48 &&
-              st.find(1)->overall > 46.63,
+    check(line_for(*p1) == L"Playthrough 1  \u00b7  A Quiet Beginning  \u00b7  12%", "with its %: 12%");
+    check(detail_for(*p1) == L"A Quiet Beginning  \u00b7  12% story  \u00b7  " + when_text(now - 600),
+          "on the Saves page: 12% story (a whole number), the mission, when");
+    check(load_store(st) && st.list.size() == 1 && st.current == 1 && st.find(1)->story > 12.48 &&
+              st.find(1)->overall > 9.30,
           "read again from its files: the same");
-    const std::wstring f1 = home + L"\\1 - First Impressions 50%";
-    check(st.find(1)->folder == L"1 - First Impressions 50%" && is_folder(f1) && !is_folder(home + L"\\1 - First Impressions"),
-          "the next start: its folder renamed \"1 - First Impressions 50%\"");
+    const std::wstring f1 = home + L"\\1 - A Quiet Beginning 12%";
+    check(st.find(1)->folder == L"1 - A Quiet Beginning 12%" && is_folder(f1) && !is_folder(home + L"\\1 - A Quiet Beginning"),
+          "the next start: its folder renamed \"1 - A Quiet Beginning 12%\"");
 
     // A new playthrough, and the switch to it.
     const int id = new_playthrough(st);
@@ -6430,18 +7174,18 @@ void test_pt_store()
     std::string why;
     check(switch_to_picked(st, &why) && st.current == 2, "Start game: the switch to Playthrough 2");
     check(story_saves_in(game).empty(), "the game's save folder: no story saves (the story from the beginning)");
-    check(story_saves_in(f1).size() == 2, "Playthrough 1's in its folder, \"1 - First Impressions 50%\"");
+    check(story_saves_in(f1).size() == 2, "Playthrough 1's in its folder, \"1 - A Quiet Beginning 12%\"");
     check(is_folder(game + L"\\Player~333dc56ddffd8ea0") && is_folder(game + L"\\SettingsProfileSettings~0b4e25fca06268d0") &&
               is_folder(game + L"\\SARC0001~0123456789abcdef.gone") && is_folder(game + L"\\SARC0002~f3a9b4e1a0576c96.legacy"),
           "Player, the settings and VODKA's leftovers stay");
-    check(read_small(f1 + L"\\" + kAuto + L"\\v3015\\0", 100) == "the autosave" &&
-              read_small(f1 + L"\\" + kAuto + L"\\v3014\\0", 100) == "older" &&
-              title_in(f1 + L"\\" + kManual) == L"First Impressions",
+    check(read_small(f1 + L"\\" + kAuto + L"\\v1215\\0", 100) == "the autosave" &&
+              read_small(f1 + L"\\" + kAuto + L"\\v1214\\0", 100) == "older" &&
+              title_in(f1 + L"\\" + kManual) == L"A Quiet Beginning",
           "their files whole, every version");
     check(has_text(index_text(st), "current=2") && !has_text(index_text(st), "switching"), "playthroughs.ini: current=2");
-    check(read_small(f1 + L"\\progress.ini", 1000).find("story=50.49") != std::string::npos,
+    check(read_small(f1 + L"\\progress.ini", 1000).find("story=12.49") != std::string::npos,
           "Playthrough 1's % stays with it");
-    check(st.find(1)->folder == L"1 - First Impressions 50%" && st.find(2)->folder == L"2 - New story" && is_folder(f2),
+    check(st.find(1)->folder == L"1 - A Quiet Beginning 12%" && st.find(2)->folder == L"2 - New story" && is_folder(f2),
           "both folders keep their names (their saves and % as before)");
 
     // Playthrough 2 played: an autosave of its own, and its % (Start Menu
@@ -6451,7 +7195,7 @@ void test_pt_store()
     refresh(st);
     check(line_for(*st.find(2)) == L"Playthrough 2  \u00b7  Prologue  \u00b7  0%",
           "Playthrough 2 played: its line says 0% (0.99, rounded down) and Prologue");
-    check(line_for(*st.find(1)) == L"Playthrough 1  \u00b7  First Impressions  \u00b7  50%",
+    check(line_for(*st.find(1)) == L"Playthrough 1  \u00b7  A Quiet Beginning  \u00b7  12%",
           "Playthrough 1's, from its folder: as before");
 
     // Back to 1: Playthrough 2's folder is named for its saves.
@@ -6460,12 +7204,12 @@ void test_pt_store()
     const std::wstring f2b = home + L"\\2 - Prologue 0%";
     check(st.find(2)->folder == L"2 - Prologue 0%" && is_folder(f2b) && !is_folder(f2),
           "Playthrough 2's folder, its autosave in it now: \"2 - Prologue 0%\"");
-    check(story_saves_in(game).size() == 2 && title_in(game + L"\\" + kAuto) == L"(Autosave) First Impressions" &&
-              read_small(game + L"\\" + kAuto + L"\\v3015\\0", 100) == "the autosave",
+    check(story_saves_in(game).size() == 2 && title_in(game + L"\\" + kAuto) == L"(Autosave) A Quiet Beginning" &&
+              read_small(game + L"\\" + kAuto + L"\\v1215\\0", 100) == "the autosave",
           "the game's save folder: Playthrough 1's saves, as they were");
     check(story_saves_in(f2b).size() == 1 && title_in(f2b + L"\\" + kAuto) == L"(Autosave) Prologue",
           "Playthrough 2's autosave in its folder");
-    check(story_saves_in(f1).empty() && st.find(1)->folder == L"1 - First Impressions 50%",
+    check(story_saves_in(f1).empty() && st.find(1)->folder == L"1 - A Quiet Beginning 12%",
           "nothing left in Playthrough 1's folder; its name as it was");
 
     // Names in the menu: the folders keep following the game.
@@ -6496,12 +7240,12 @@ void test_pt_store()
               title_in(game + L"\\" + kAuto) == L"(Autosave) Prologue" && story_saves_in(f1).size() == 2 &&
               story_saves_in(f2b).empty() && !has_text(index_text(st), "switching"),
           "cut short while coming in: finished at the next start, Playthrough 2 current");
-    check(st.find(1)->folder == L"1 - First Impressions 50%" && st.find(2)->folder == L"2 - Prologue 0%",
+    check(st.find(1)->folder == L"1 - A Quiet Beginning 12%" && st.find(2)->folder == L"2 - Prologue 0%",
           "the folders' names as before");
 
     // A save in use: no switch, everything as it was.
     check(pick_playthrough(st, 1), "Playthrough 1 picked");
-    HANDLE in_use = CreateFileW((f1 + L"\\" + kManual + L"\\v25\\0").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0,
+    HANDLE in_use = CreateFileW((f1 + L"\\" + kManual + L"\\v7\\0").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0,
                                 nullptr);
     check(in_use != INVALID_HANDLE_VALUE, "(a file of Playthrough 1's manual save opened, not shared)");
     uint64_t t0 = GetTickCount64();
@@ -6548,9 +7292,9 @@ void test_pt_store()
     const std::wstring copy = f1 + L" - Copy";
     make_folders(copy);
     put_file(copy + L"\\progress.ini", read_small(f1 + L"\\progress.ini", 1000));
-    check(load_store(st) && st.find(1)->folder == L"1 - First Impressions 50%" && !st.find(1)->clash &&
-              detail_for(*st.find(1)) == L"First Impressions  \u00b7  50% story  \u00b7  " + when_text(now - 600),
-          "a copy of Playthrough 1's folder beside it: still \"1 - First Impressions 50%\"");
+    check(load_store(st) && st.find(1)->folder == L"1 - A Quiet Beginning 12%" && !st.find(1)->clash &&
+              detail_for(*st.find(1)) == L"A Quiet Beginning  \u00b7  12% story  \u00b7  " + when_text(now - 600),
+          "a copy of Playthrough 1's folder beside it: still \"1 - A Quiet Beginning 12%\"");
     check(pick_playthrough(st, 2) && switch_to_picked(st, &why) && st.current == 2 && story_saves_in(f1).size() == 2 &&
               story_saves_in(copy).empty() && story_saves_in(game).size() == 1,
           "the switch to 2: Playthrough 1's saves into its folder, not the copy");
@@ -6564,14 +7308,14 @@ void test_pt_store()
     check(load_store(st) && st.find(1)->clash == 2 && st.find(1)->folder.empty() &&
               detail_for(*st.find(1)) == L"Two folders in playthroughs have its number",
           "the copy and one renamed by hand: can't be told apart; its row says two folders have its number");
-    check(line_for(*st.find(1)) == L"Playthrough 1  \u00b7  First Impressions",
+    check(line_for(*st.find(1)) == L"Playthrough 1  \u00b7  A Quiet Beginning",
           "under Start game: its saves (in the game's save folder) as ever, no % known");
     check(pick_playthrough(st, 2) && !switch_to_picked(st, &why) && why == "two folders in playthroughs have the same number" &&
               st.current == 1 && story_saves_in(game).size() == 2 && story_saves_in(f2c).size() == 1 &&
               is_folder(by_hand) && is_folder(copy) && !has_text(index_text(st), "switching"),
           "the switch away from it: not done, nothing moved or renamed");
     remove_tree(copy);
-    check(load_store(st) && !st.find(1)->clash && st.find(1)->folder == L"1 - First Impressions 50%" && is_folder(f1) &&
+    check(load_store(st) && !st.find(1)->clash && st.find(1)->folder == L"1 - A Quiet Beginning 12%" && is_folder(f1) &&
               !is_folder(by_hand),
           "the copy gone: the one left is its folder again, named as it should be");
     check(switch_to_picked(st, &why) && st.current == 2 && story_saves_in(f1).size() == 2, "the switch to 2 again");
@@ -6583,16 +7327,16 @@ void test_pt_store()
     MoveFileExW(f2c.c_str(), (home + L"\\2").c_str(), 0);
     put_file(home + L"\\playthroughs.ini", "[state]\r\ncurrent=1\r\npicked=1\r\nnext=3\r\n\r\n[1]\r\nname=Playthrough 1\r\n"
                                            "created=1\r\n\r\n[2]\r\nname=B\r\ncreated=2\r\n");
-    check(load_store(st) && st.list.size() == 2 && st.find(1)->folder == L"1 - First Impressions 50%" &&
+    check(load_store(st) && st.list.size() == 2 && st.find(1)->folder == L"1 - A Quiet Beginning 12%" &&
               st.find(2)->folder == L"2 - Prologue 3%" && is_folder(f1) && is_folder(f2c) &&
               !is_folder(home + L"\\1") && !is_folder(home + L"\\2") && has_text(index_text(st), "folders=named"),
-          "1.3.0's folders 1 and 2: named \"1 - First Impressions 50%\" and \"2 - Prologue 3%\"");
+          "1.3.0's folders 1 and 2: named \"1 - A Quiet Beginning 12%\" and \"2 - Prologue 3%\"");
     check(st.find(2)->name == L"B" && st.find(2)->saves.size() == 1 && st.find(2)->story > 3.49, "their names, saves and %");
 
     // playthroughs.ini lost: made again from the folders, by their numbers.
     DeleteFileW((home + L"\\playthroughs.ini").c_str());
     check(load_store(st) && st.list.size() == 2 && st.current == 1 && st.picked == 1 && st.next == 3 &&
-              st.find(2) && st.find(2)->saves.size() == 1 && st.find(1)->folder == L"1 - First Impressions 50%" &&
+              st.find(2) && st.find(2)->saves.size() == 1 && st.find(1)->folder == L"1 - A Quiet Beginning 12%" &&
               st.find(2)->folder == L"2 - Prologue 3%",
           "playthroughs.ini lost: made again (1 current: its folder is the one without saves; 2 with its save)");
 
@@ -6622,30 +7366,30 @@ void test_pt_store()
           "a data folder inside a VODKA checkout (.larp-root above it) is told apart");
 
     // Texts.
-    check(percent_text(50.49, false) == L"50%" && percent_text(99.6, false) == L"99%" &&
+    check(percent_text(12.49, false) == L"12%" && percent_text(99.6, false) == L"99%" &&
               percent_text(100, false) == L"100%" && percent_text(0.99, false) == L"0%" &&
-              percent_text(50.49, true) == L"50.5%" && percent_text(46.6392, true) == L"46.6%" &&
+              percent_text(12.49, true) == L"12.5%" && percent_text(9.3142, true) == L"9.3%" &&
               percent_text(100, true) == L"100%" && percent_text(0.004, true) == L"0%",
-          "the % as text: whole and rounded down (50%, 99%, 100%, 0%); for the log 50.5%, 46.6%, 100%, 0%");
-    check(mission_of(L"(Autosave) First Impressions") == L"First Impressions" && mission_of(L"Prologue") == L"Prologue",
+          "the % as text: whole and rounded down (12%, 99%, 100%, 0%); for the log 12.5%, 9.3%, 100%, 0%");
+    check(mission_of(L"(Autosave) A Quiet Beginning") == L"A Quiet Beginning" && mission_of(L"Prologue") == L"Prologue",
           "the mission from a save's title");
     check(when_text(0).empty() && when_text(unix_now()).compare(0, 6, L"today ") == 0, "when: today HH:MM");
     Save a, b, c, d;
-    a.title = L"(Autosave) First Impressions";
+    a.title = L"(Autosave) A Quiet Beginning";
     b.title = L"(Autosave)  Why?  Me: A/B <\"x\"> | * ...  ";
     d.title = std::wstring(80, L'x');
-    std::printf("    folder names: \"%s\", \"%s\", \"%s\"\n", utf8(folder_name(1, &a, 50.49)).c_str(),
+    std::printf("    folder names: \"%s\", \"%s\", \"%s\"\n", utf8(folder_name(1, &a, 12.49)).c_str(),
                 utf8(folder_name(4, &b, 7.5)).c_str(), utf8(folder_name(2, nullptr, 0.99)).c_str());
-    check(folder_name(1, &a, 50.49) == L"1 - First Impressions 50%" && folder_name(3, &a, 99.99) == L"3 - First Impressions 99%" &&
-              folder_name(12, &a, 100) == L"12 - First Impressions 100%" && folder_name(1, &a, -1) == L"1 - First Impressions",
-          "folder names: \"1 - First Impressions 50%\" (rounded down: 99.99 is 99%), no % before one is known");
+    check(folder_name(1, &a, 12.49) == L"1 - A Quiet Beginning 12%" && folder_name(3, &a, 99.99) == L"3 - A Quiet Beginning 99%" &&
+              folder_name(12, &a, 100) == L"12 - A Quiet Beginning 100%" && folder_name(1, &a, -1) == L"1 - A Quiet Beginning",
+          "folder names: \"1 - A Quiet Beginning 12%\" (rounded down: 99.99 is 99%), no % before one is known");
     check(folder_name(2, nullptr, 0.99) == L"2 - New story", "no saves: \"2 - New story\", whatever its %");
     check(folder_name(4, &b, 7.5) == L"4 - Why Me AB x 7%",
           "what Windows doesn't allow in a name left out, spaces run together, no dots at the end");
     check(folder_name(5, &c, -1) == L"5" && folder_name(5, &c, 12.3) == L"5 - 12%", "a save without a title: its number");
     check(folder_name(6, &d, -1) == L"6 - " + std::wstring(60, L'x'), "a long mission: 60 letters kept");
     check(folder_number(L"12 - Prologue 0%") == 12 && folder_number(L"12") == 12 &&
-              folder_number(L"1 - First Impressions 50% - Copy") == 1,
+              folder_number(L"1 - A Quiet Beginning 12% - Copy") == 1,
           "a folder's number: \"12 - Prologue 0%\" and \"12\" are 12's; a copy has its number too");
     check(!folder_number(L"012") && !folder_number(L"12x") && !folder_number(L"12 -x") && !folder_number(L"") &&
               !folder_number(L"Playthrough 1") && !folder_number(L"1234567890") && !folder_number(L"0"),
@@ -6685,6 +7429,9 @@ bool wait_for(F f, int ms)
 //   new:  Saves, a name typed, New playthrough, then Start game before the
 //         start screen is up: the switch waits for it; the game finds no
 //         story saves (a new story).
+//   wait: the same with VODKA's shader progress up until 9 s: Esc takes
+//         Start game back before anything is switched; Start game again:
+//         switched once the start screen is up, A once the progress has gone.
 //   pick: Playthrough 2 current, the mouse picks Playthrough 1 on the page,
 //         Start game with the start screen up: the switch at once; the game
 //         finds Playthrough 1's saves.
@@ -6696,7 +7443,11 @@ void test_pt_flow(const std::wstring& folder, const std::wstring& which, POINT a
     std::wstring game;
     uint64_t now = 0;
     const std::wstring root = fake_data(L"start_menu_pt_flow", &game, &now);
-    const bool fresh = which == L"new";
+    const bool wait = which == L"wait", fresh = which == L"new" || wait;
+    if (wait) {
+        g_fake.card_from = 300;
+        g_fake.card_until = 9000;
+    }
     if (!fresh) {   // Playthrough 2 current (played: the Prologue), 1 picked
         Store st;
         std::string why;
@@ -6721,7 +7472,7 @@ void test_pt_flow(const std::wstring& folder, const std::wstring& which, POINT a
           "the rows: Start game, Saves, Settings, Quit");
     const std::wstring home = g_store.home;
     if (fresh) {
-        check(g_line == L"Playthrough 1  \u00b7  First Impressions", "under Start game: Playthrough 1, First Impressions");
+        check(g_line == L"Playthrough 1  \u00b7  A Quiet Beginning", "under Start game: Playthrough 1, A Quiet Beginning");
         post_key(w, VK_DOWN);
         Sleep(120);
         check(g_ui.selected == 1, "Down: Saves");
@@ -6784,9 +7535,26 @@ void test_pt_flow(const std::wstring& folder, const std::wstring& which, POINT a
               "Start game before the start screen: it waits for it");
         Sleep(300);
         check(story_saves_in(game).size() == 2, "nothing moved yet");
+        if (wait) {
+            post_key(w, VK_ESCAPE);
+            check(wait_for([] { return g_ui.mode == Mode::Menu; }, 1000) && !g_ui.switch_wait && g_ui.selected == 0,
+                  "Esc: the menu again, Start game lit");
+            check(g_line == L"Playthrough 2  \u00b7  New story" && g_store.picked == 2 && g_store.current == 1,
+                  "Playthrough 2 still picked, nothing switched");
+            check(g_fake.phase == 0, "(the stand-in game's start screen isn't up yet)");
+            post_key(w, VK_RETURN);
+            check(wait_for([] { return g_ui.mode == Mode::Starting; }, 1000) && g_ui.switch_wait,
+                  "Start game again: it waits for the start screen");
+            check(wait_for([] { return g_start.load() == kAsked; }, 8000) && g_store.current == 2 &&
+                      story_saves_in(game).empty(),
+                  "the start screen is up: Playthrough 2 is current, its saves in place");
+            while (GetTickCount64() - g_fake.born < 8900)
+                Sleep(10);
+            check(g_fake.phase == 1 && g_start.load() == kAsked, "the progress is still up: nothing pressed");
+        }
     } else {
-        check(g_line == L"Playthrough 1  \u00b7  First Impressions",
-              "under Start game: the picked one, Playthrough 1, First Impressions");
+        check(g_line == L"Playthrough 1  \u00b7  A Quiet Beginning",
+              "under Start game: the picked one, Playthrough 1, A Quiet Beginning");
         check(wait_for([] { return g_seen_start.load(); }, 5000), "(the start screen is up)");
         post_mouse(w, WM_MOUSEMOVE, row_point(1));
         Sleep(120);
@@ -6817,20 +7585,21 @@ void test_pt_flow(const std::wstring& folder, const std::wstring& which, POINT a
     while (GetTickCount64() < until && (IsWindow(w) || g_fake.phase != 2))
         Sleep(50);
     check(g_fake.phase == 2, "the stand-in game got Enter on its start screen and is loading");
+    check(!wait || g_fake.loaded_at >= 9700, wait ? "after the progress has gone" : "(no progress to wait for)");
     std::printf("    the game's story saves when its start screen came: %zu; when Enter reached it: %zu\n",
                 g_fake.saves_at_start.size(), g_fake.saves_at_load.size());
     if (fresh) {
         check(g_fake.saves_at_start.size() == 2, "when the start screen came: still Playthrough 1's saves");
         check(g_fake.saves_at_load.empty(), "when Enter reached the game: no story saves (a new story)");
-        check(g_store.current == 2 && story_saves_in(home + L"\\1 - First Impressions").size() == 2,
-              "Playthrough 1's saves in its folder, \"1 - First Impressions\"");
+        check(g_store.current == 2 && story_saves_in(home + L"\\1 - A Quiet Beginning").size() == 2,
+              "Playthrough 1's saves in its folder, \"1 - A Quiet Beginning\"");
         check(is_folder(home + L"\\2 - New story"), "Playthrough 2's folder: \"2 - New story\"");
     } else {
         check(g_fake.saves_at_start.size() == 1, "when the start screen came: Playthrough 2's autosave");
-        check(g_fake.saves_at_load.size() == 2 && title_in(game + L"\\" + kAuto) == L"(Autosave) First Impressions",
+        check(g_fake.saves_at_load.size() == 2 && title_in(game + L"\\" + kAuto) == L"(Autosave) A Quiet Beginning",
               "when Enter reached the game: Playthrough 1's saves");
         check(g_store.current == 1 && story_saves_in(home + L"\\2 - Prologue").size() == 1 &&
-                  is_folder(home + L"\\1 - First Impressions"),
+                  is_folder(home + L"\\1 - A Quiet Beginning"),
               "Playthrough 2's autosave in its folder, named for it now: \"2 - Prologue\"");
     }
     check(!has_text(index_text(g_store), "switching"), "playthroughs.ini: no switch under way");
@@ -6854,12 +7623,12 @@ void test_pt_render(const std::wstring& folder, const std::wstring& out)
     Art a;
     check(art_init(a) && a.picture, "the picture loads");
     const int sizes[][2] = {{2560, 1440}, {1920, 1080}, {3440, 1440}};
-    const std::wstring line = L"Playthrough 1  \u00b7  First Impressions  \u00b7  50%";
+    const std::wstring line = L"Playthrough 1  \u00b7  A Quiet Beginning  \u00b7  12%";
     for (const auto& s : sizes) {
         check(art_size(a, s[0], s[1]), "the picture covers the window");
         const std::wstring size = std::to_wstring(s[0]) + L"x" + std::to_wstring(s[1]);
-        g_vodka_version = L"0.8.1";
-        // Start game, Saves, Settings, Manage Mods, Quit; and without Manage Mods.
+        g_port = L"VODKA CONTINUED 1.1.3";
+        // Start game, Saves, Settings, Mods, Quit; and without Manage Mods.
         const Rows five = rows_with(true, true), four = rows_with(false, true);
         const struct {
             const wchar_t* name;
@@ -6892,19 +7661,18 @@ void test_pt_render(const std::wstring& folder, const std::wstring& out)
         g_line_warn = false;
         SavesView sv;
         sv.names = {L"Playthrough 1", L"Playthrough 2"};
-        sv.details = {L"First Impressions  \u00b7  50% story  \u00b7  today 10:11",
+        sv.details = {L"A Quiet Beginning  \u00b7  12% story  \u00b7  today 14:05",
                       L"No saves yet: a new story"};
         sv.current = 0;
         const struct {
             const wchar_t* name;
             int selected, current, editing;
-            bool pad;
         } pages[] = {
-            {L"page", 0, 0, -1, false},
-            {L"page-2", 1, 0, -1, false},
-            {L"page-new", 2, 0, -1, false},
-            {L"page-back", 3, 0, -1, true},
-            {L"page-rename", 0, 0, 0, false},
+            {L"page", 0, 0, -1},
+            {L"page-2", 1, 0, -1},
+            {L"page-new", 2, 0, -1},
+            {L"page-back", 3, 0, -1},
+            {L"page-rename", 0, 0, 0},
         };
         for (const auto& pg : pages) {
             SavesView v = sv;
@@ -6912,7 +7680,6 @@ void test_pt_render(const std::wstring& folder, const std::wstring& out)
             v.current = pg.current;
             v.editing = pg.editing;
             v.edit = L"Lucia\u2019s ru";
-            v.pad = pg.pad;
             draw_saves(a, v);
             const std::wstring file = out + L"\\saves-" + size + L"-" + pg.name + L".bmp";
             check(write_bmp(file, a.back.bits, a.back.w, a.back.h), utf8(file_name(file)).c_str());
@@ -7007,10 +7774,12 @@ int wmain(int argc, wchar_t** argv)
         test_imports();
     } else if (cmd == L"cards") {
         test_cards();
+    } else if (cmd == L"wait") {
+        test_wait();
     } else if (cmd == L"card" && argc > 3) {
         test_card(argc, argv);
     } else if (cmd == L"cardlook" && argc > 4) {
-        test_card_look(argv[2], argv[3], argv[4]);
+        test_card_look(argv[2], argv[3], argv[4], argc > 5 && std::wcscmp(argv[5], L"loading") == 0);
     } else if (cmd == L"look" && argc > 6) {
         test_look(argv[2], argv[3], argv[4], _wtof(argv[5]), argv[6]);
     } else if (cmd == L"highlight" && argc > 3) {
@@ -7054,9 +7823,10 @@ int wmain(int argc, wchar_t** argv)
         ReleaseDC(nullptr, dc);
     } else {
         std::printf("start_menu_test render <folder> <out> | classify <black|navy|start|other> <pictures> | imports | "
-                    "cards | card <yes|no> <pictures> | cardlook <folder> <picture> <out.bmp> | "
-                    "flow <folder> start|quit|click|pad|card|mods|mods-old|mods-late|mods-real [x y [cloak]] | "
-                    "version [vodka.exe] | mmdraw <folder> <out> | pt-store | pt-flow <folder> new|pick | "
+                    "cards | wait | card <yes|no> <pictures> | cardlook <folder> <picture> <out.bmp> [loading] | "
+                    "flow <folder> start|quit|click|pad|card|wait|wait-blink|wait-back|wait-quit|wait-stuck|"
+                    "wait-other|wait-dark|wait-lost|wait-fails|wait-late|wait-none|wait-race|mods|mods-old|mods-late|mods-real [x y [cloak]] | "
+                    "version [vodka.exe] | mmdraw <folder> <out> | pt-store | pt-flow <folder> new|pick|wait | "
                     "pt-render <folder> <out> | "
                     "fonts\n");
         return 2;

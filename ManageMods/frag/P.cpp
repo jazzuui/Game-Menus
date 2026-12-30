@@ -1,7 +1,7 @@
 // ------------------------------------------------- the game's palms ----
 // The palm trees at the foot of the game's Settings page, as its frames show
-// them (palms.py; the middle palm's crown top, hidden behind the controller
-// picture in those frames, is the right palm's moved over: fill2.py): where
+// them (the middle palm's crown top, hidden behind the controller
+// picture in those frames, is the right palm's moved over): where
 // they stand on a 1920 x 1080 screen (x from its right edge, as the game keeps
 // them there), their ink and how much of it each pixel takes (0 to 15:
 // fifteenths of kPalmAlpha), in runs: a count, then a value.

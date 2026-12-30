@@ -1,4 +1,17 @@
-// A/Enter on Save & Quit: the question, or why the game can't save now
+// This run's start, on the script tick's first run: the autosave there is
+// now is the one from before the run, kept for Quit without saving.
+void run_started(Plugin& p)
+{
+    RunStart start = look_at_start(saves_folders(), process_started());
+    write_log(start.why.empty() ? VISE_LOG_INFO : VISE_LOG_WARN,
+              !start.why.empty() ? "this run's autosaves stay on Quit without saving: " + start.why
+              : !start.autosave.version ? std::string("no autosave from before this run (the story starts)")
+              : "a copy of the autosave from before this run is kept: " + save_words(start.autosave, unix_now()));
+    std::lock_guard<std::mutex> lock(p.quit_mutex);
+    p.run_start = std::move(start);
+}
+
+// A/Enter on Quit: the question, or why the game can't save now
 // (from the script tick's last reading, just before the pause menu opened).
 int32_t VISE_CALL on_quit_select(void* user, vise_handle_t entry)
 {
@@ -12,24 +25,33 @@ int32_t VISE_CALL on_quit_select(void* user, vise_handle_t entry)
     const double now = seconds();
     QuitPopup was;
     SaveCheck check;
+    RunStart start;
     {
         std::lock_guard<std::mutex> lock(p->quit_mutex);
         was = p->quit;
         check = p->check;
+        start = p->run_start;
     }
-    if (was.stage != kQuitOff && was.stage != kQuitFailed) {
-        write_log(VISE_LOG_INFO, std::string("Save & Quit picked while ") + stage_name(was.stage) + ": nothing more");
+    // (Picked again while the note asks for the pause menu to be closed: the question anew.)
+    if (was.stage != kQuitOff && was.stage != kQuitFailed && !(was.stage == kQuitResuming && was.by_hand && !was.page)) {
+        write_log(VISE_LOG_INFO, std::string("Quit picked while ") + stage_name(was.stage) + ": nothing more");
         return 1;
     }
+    const RunNow run = look_now(start, process_started());
     const std::optional<Refusal> refusal = save_refusal(check);
-    bool tried = false;
-    p->quit_closed = false;   // a close told to the game before (Quit anyway that didn't close) is over
+    Env keys;   // VODKA's keys, or those of a mod in its place (3.9.0)
+    keys.layouts = keyboard_layouts();
+    keys.list = [](const std::wstring& folder) { return list_folder(folder); };
+    keys.read = [](const std::wstring& path) { return read_file(path); };
+    take_controls(keys, p->runner, p->root, loaded_files());
+    bool tried = false, ignore = false;
+    p->quit_closed = false;   // a close told to the game before (without saving, and it didn't close) is over
     {
         std::lock_guard<std::mutex> lock(p->mutex);
         if (p->open || p->closing)
             return 1;   // Manage Mods' page has the pause menu's commands
-        p->quit_controls = vodka_controls(p->runner);
-        p->quit_layouts = keyboard_layouts();
+        p->quit_controls = menus_controls(keys);
+        p->quit_layouts = keys.layouts;
         p->keys = menu_keys(p->quit_controls);
         p->events.clear();
         p->wait_up.clear();
@@ -55,28 +77,31 @@ int32_t VISE_CALL on_quit_select(void* user, vise_handle_t entry)
         q.page = true;
         q.tried = p->quit_tried;
         q.tried_why = p->quit_tried_why;
+        say_saves(q, run, unix_now());
         tried = q.tried;
+        ignore = q.ignore;
     }
     p->quit_consuming = true;
     const vise_status_t status = p->host->set_pause_page_active(p->host->ctx, entry, 1);
     if (status != VISE_OK) {
-        write_log(VISE_LOG_WARN, std::string("Save & Quit: the popup could not take the pause menu's buttons (") +
+        write_log(VISE_LOG_WARN, std::string("Quit: the popup could not take the pause menu's buttons (") +
                                      status_name(status) + "); it stays closed");
         p->quit_consuming = false;
         std::lock_guard<std::mutex> lock(p->quit_mutex);
         p->quit = QuitPopup{};
         return 1;
     }
-    write_log(VISE_LOG_INFO, std::string("Save & Quit picked: ") + check_words(check) +
+    write_log(VISE_LOG_INFO, std::string("Quit picked: ") + check_words(check) +
                                  (refusal ? "; the game can't save now: " + refusal->why : std::string("; asks first")) +
-                                 (refusal ? "; Ok or Quit anyway"
-                                  : tried ? "; Quit anyway offered too (a try didn't save)"
-                                          : ""));
+                                 (refusal ? (ignore ? "; Ok, Quit anyway or Quit without saving" : "; Ok or Quit anyway")
+                                  : tried ? " (the last try didn't save)"
+                                          : "") +
+                                 "; " + saves_said(run, unix_now()));
     return 1;
 }
 
 // The pause menu's commands while the popup is up: all its own. The Menu key
-// isn't one of them: the game takes it past VISE's router (run sq4: none came
+// isn't one of them: the game takes it past VISE's router (in the game none came
 // after Save & Quit pressed it, and the pause menu closed 0.5 s on).
 int32_t VISE_CALL on_quit_command(void* user, vise_handle_t, const vise_pause_command_v1*)
 {
@@ -84,18 +109,49 @@ int32_t VISE_CALL on_quit_command(void* user, vise_handle_t, const vise_pause_co
     return p && p->quit_consuming.load() ? 1 : 0;
 }
 
-// Puts Save & Quit in the pause menu, right below Manage Mods: VISE_OK, or why not.
+// Gives VISE a row for the pause menu itself (3.7.1). VISE 0.9.8 lists a
+// plugin's row on its VISE Plugins page unless the row has this flag. Before
+// 0.9.8 every row is in the pause menu itself, and VISE refuses one with any
+// flag (VISE_ERR_INVALID_ARG, nothing added): the row is given again without.
+constexpr uint32_t kPauseMenuItself = 1u;   // VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL in 0.9.8's vise.h
+vise_status_t give_row(Plugin& p, vise_pause_entry_desc_v1& desc, vise_handle_t& entry)
+{
+    desc.flags = kPauseMenuItself;
+    vise_status_t status = p.host->register_pause_entry(p.host->ctx, &desc, &entry);
+    if (status == VISE_ERR_INVALID_ARG) {
+        desc.flags = 0;
+        status = p.host->register_pause_entry(p.host->ctx, &desc, &entry);
+    }
+    return status;
+}
+
+// Puts Quit in the pause menu, right below Manage Mods: VISE_OK, or why not.
 vise_status_t add_quit_row(Plugin& p)
 {
     vise_pause_entry_desc_v1 desc{};
     desc.size = sizeof desc;
-    desc.flags = 0;
     desc.label = {kQuitLabel, sizeof kQuitLabel - 1};
     desc.on_select = &on_quit_select;
     desc.on_command = &on_quit_command;
     desc.user = &p;
+    // Where the rows keep their icons (frag M): the game's own for it, from VISE
+    // 0.9.7 on; before, that of Settings.
+    desc.icon_kind = VISE_PAUSE_ICON_STOCK;
+    desc.icon_index = 6u;
     vise_handle_t entry{};
-    const vise_status_t status = p.host->register_pause_entry(p.host->ctx, &desc, &entry);
+    vise_status_t status = give_row(p, desc, entry);
+    if (status == VISE_ERR_INVALID_ARG) {
+        desc.icon_kind = VISE_PAUSE_ICON_DEFAULT;
+        desc.icon_index = 0u;
+        status = give_row(p, desc, entry);
+    }
+    // Another plugin has a row of that name already: the name from before 3.7.0.
+    p.quit_label = kQuitLabel;
+    if (status == VISE_ERR_ALREADY_REGISTERED) {
+        p.quit_label = kQuitLabelBefore;
+        desc.label = {kQuitLabelBefore, sizeof kQuitLabelBefore - 1};
+        status = give_row(p, desc, entry);
+    }
     if (status == VISE_OK) {
         p.quit_entry = entry;
         p.have_quit_entry = true;
@@ -121,7 +177,7 @@ void quit_fail(Plugin& p, const Refusal& r, const std::string& log)
         std::lock_guard<std::mutex> lock(p.quit_mutex);
         p.quit.stage = kQuitFailed;
         p.quit.refusal = r;
-        p.quit_tried = true;   // the next pick offers Quit anyway beside Save & Quit
+        p.quit_tried = true;   // the next pick says so
         p.quit_tried_why = r.why;
         p.quit.since = seconds();
         p.quit.until = p.quit.since + kQuitNoteTime;
@@ -129,7 +185,7 @@ void quit_fail(Plugin& p, const Refusal& r, const std::string& log)
     write_log(VISE_LOG_WARN, "Save & Quit: not saved, the game goes on: " + log);
 }
 
-// The script tick, after the frame count (Save & Quit's part): while nothing
+// The script tick, after the frame count (Quit's part): while nothing
 // is up, whether the game could save now; with the popup up, whether the game
 // went on behind it; once Save & Quit was pressed, the save, and the game's
 // close once the save is on disk.
@@ -173,7 +229,7 @@ void quit_tick(Plugin& p, uint32_t frame, double dt)
                     words = p.check_said;
                 }
                 const std::string place = player_place(p);
-                write_log(VISE_LOG_INFO, "Save & Quit reads: " + words + (place.empty() ? "" : " (" + place + ")"));
+                write_log(VISE_LOG_INFO, "Quit reads: " + words + (place.empty() ? "" : " (" + place + ")"));
             }
         }
         return;
@@ -192,6 +248,8 @@ void quit_tick(Plugin& p, uint32_t frame, double dt)
         double waited = 0.0;
         {
             std::lock_guard<std::mutex> lock(p.quit_mutex);
+            if (p.quit.stage != kQuitResuming)
+                return;   // dropped a moment ago (3.9.0)
             p.quit.menu_gone = true;
             waited = now - p.quit.since;
         }

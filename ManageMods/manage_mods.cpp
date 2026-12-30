@@ -9,7 +9,9 @@
 // reads while it starts has that shape: the copy doubled the dark pill behind
 // the app names on the phone's home screen. The game reads the pause list
 // itself each time the pause menu opens, so a row added later is there all the
-// same. Without a script tick the row is added at once.
+// same. Without a script tick the row is added at once. VISE 0.9.8 puts the
+// rows of plugins on a page of its own, VISE Plugins, unless a row asks to be
+// in the pause menu itself: this one and Quit do (3.7.1).
 //
 // The page (3.0.0), drawn on VISE's overlay over the pause menu:
 //  - Every mod installed, on the left: the ones turned on first, then the ones
@@ -25,8 +27,11 @@
 //    changed there, Cancel drops it.
 //  - Nothing is saved until the page is left: with changes, B (Backspace)
 //    asks first: Ok (save them), Save & Restart (save them and start the game
-//    again) or Cancel (drop them). A mod turned on or off, or a setting
-//    changed, takes effect when the game restarts, and the page says so.
+//    again) or Cancel (drop them). The page says whether what was changed
+//    needs the game restarted (3.7.2; before, it always said so): a plugin or
+//    one of VODKA's mods turned on or off does, a mod that is only a script
+//    doesn't (VISE starts and stops those while the game runs), and a setting
+//    does when its mod reads it as the game starts, as the mod's notes say.
 //  - The mouse: the highlight follows it, the left button presses what it
 //    points at, the right one is B. The wheel moves the list in front a row a
 //    notch, and a list that doesn't all fit has a scrollbar at its right to
@@ -36,7 +41,7 @@
 //  - VODKA's own settings (F10) answer the keys, the pad and, from VODKA 0.8
 //    on, the mouse. While they are open VODKA keeps a window of the class
 //    VodkaSettingsInput over the game's window (when another window
-//    procedure, VISE's, sits on it), and the page takes no keys, mouse or pad
+//    procedure, VISE's, sits on it), and the page takes no keys and no mouse
 //    (3.1.0) and isn't drawn: VISE draws over VODKA's own pictures, so the
 //    page would hide them (3.1.1). It comes back as it was once they close;
 //    what is held as they close counts once let go.
@@ -103,11 +108,13 @@
 // changed it is kept (Undo changes) under the mods folder's
 // ManageMods\backups.
 //
-// Save & Quit (3.2.0): a second row, right below Manage Mods, that saves the
-// game where the player is, then closes it. While the game can't save (the
-// police after the player, a fight, a mission, a cutscene, the player dead
-// or being arrested) it says so and why instead, with what to do: "Move to
-// a peaceful area to be able to save". The Save & Quit part, before the
+// Quit (3.2.0; named Save & Quit until 3.7.0): a second row, right below
+// Manage Mods, that saves the game where the player is, then closes it. While
+// the game can't save (the police after the player, a fight, a mission, a
+// cutscene, the player dead or being arrested) it says so and why instead,
+// with what to do: "Move to a peaceful area to be able to save". Its popup can
+// close the game without saving too (3.6.0: always), and the autosaves the
+// game made in that run are ignored then (3.7.0). The Quit part, before the
 // plugin's own code, says how it goes.
 //
 // Keys: the ones modsettings.hpp lists (what a settings file can name, the
@@ -116,20 +123,27 @@
 // Ctrl+Shift+A). Not VODKA's F5-F10 and [ ], VISE's Insert and F4 or
 // ViceHook's Scroll Lock (3.5.2: nor the keys VISE's settings give its menu
 // and ViceHook's reload), nor a key a settings file has no name for (Enter,
-// Tab ...: VODKA's controller keys).
+// Tab ...: VODKA's controller keys). A mod whose keys are the game's own
+// controls takes any key (its modsettings.ini says keys=all; 3.9.0): these too,
+// Esc, the mouse's buttons and its wheel.
 // VODKA's key bindings (bindings.ini, beside the plugins folder) say which
 // game control a key also is; the page says so when a key is set to one (not
 // for a key its modsettings.ini marks alone=1: where it works the mod holds
 // the keys and the game gets none), and names another mod with that key. Two
 // keys of one mod are never one key: a key another of the mod's keys has is
-// swapped with it. A modsettings.ini key whose default= is empty has no key
+// swapped with it (unless its modsettings.ini says keys_shared=1: then both
+// have it, 3.8.0). A modsettings.ini key whose default= is empty has no key
 // by default: Default (X) takes its key away (3.1.2).
 //
-// Input: the page reads the keyboard through VISE's key callback, pads
-// through XInput itself (the pause menu's commands name only Accept) and the
-// mouse itself (the cursor VODKA shows on menus). The key that closes the
-// page has to be let go before the pause menu takes commands again, so the
-// same press does not go back in the pause menu as well.
+// Input: the page reads the keyboard through VISE's key callback, and the
+// mouse itself (the cursor VODKA shows on menus). A mod that has the game's keys
+// in VODKA's place says so in its modsettings.ini (menu_keys=; 3.9.0): the page
+// and Quit answer its keys for the menus then, and tell it when they are up (the
+// window property ModPageOpen). No controller since 3.8.0:
+// the page and Quit are for the keyboard and the mouse (3.7.2 and older read
+// pads through XInput). The key that closes the page has to be let go before
+// the pause menu takes commands again, so the same press does not go back in
+// the pause menu as well.
 //
 // Build: build.cmd (MSVC, x64), with vise.h and modsettings.hpp.
 
@@ -139,7 +153,6 @@
 #include <objbase.h>
 #include <psapi.h>
 #include <shellapi.h>
-#include <xinput.h>
 
 #include <vise.h>
 #include <vise/game_ui.hpp>
@@ -158,6 +171,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -171,9 +185,11 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.5.3";
-constexpr char kRowLabel[] = "Manage Mods";
-constexpr char kTitle[] = "MANAGE MODS";
+constexpr const char* kVersion = "3.10.0";
+// What the menus call it (3.10.0: "Mods" there; the project, its files and the log say Manage Mods).
+constexpr char kRowLabel[] = "Mods";
+constexpr char kRowLabelBefore[] = "Manage Mods";   // up to 3.9.0, and where another plugin has a row "Mods"
+constexpr char kTitle[] = "MODS";
 constexpr wchar_t kOwnFolder[] = L"ManageMods";   // under the mods folder: backups, the restart's log
 
 // ------------------------------------------------------------- files ----
@@ -569,19 +585,32 @@ enum Tone { kPlain = 0, kGood, kWarn };
 
 // kAlt: the Y button. kClose: the Menu button (Start; Esc under VODKA). The
 // game closes its pause menu on it even while the page is up, so the page
-// closes at once too.
-enum Act { kUp = 0, kDown, kLeft, kRight, kAccept, kBack, kExtra, kAlt, kClose };
+// closes at once too. kClear (Delete): the setting's key goes. kPartUp and
+// kPartDown (PgUp, PgDn): the settings under the heading before and after (3.9.0).
+enum Act { kUp = 0, kDown, kLeft, kRight, kAccept, kBack, kExtra, kAlt, kClose, kClear, kPartUp, kPartDown };
 
 // When a mod takes a changed setting: at once, when the game starts again,
 // when the game goes on from the pause menu (a script: Street Scene), or its
 // notes don't say.
 enum class Takes { kUnknown = 0, kAtOnce, kAtStart, kOnResume };
 
+// Keys a settings file keeps as numbers (3.8.0): a key's code, 66 is B. `ctrl`,
+// `shift` and `alt` are what each of these adds to it when it is held with the
+// key (with 256, Ctrl+B is 322); 0: the mod takes no key held with it.
+struct KeyCodes {
+    bool on = false;
+    uint32_t ctrl = 0, shift = 0, alt = 0;
+    bool told = false;             // modsettings.ini says so; else the page takes the file's numbers for them (3.9.0)
+    explicit operator bool() const { return on; }
+};
+
 // How a key setting of a mod that isn't made for this page is written: by a
 // name its notes give keys (PageUp, HOME ...), F1 to F<n>, number pad keys as
 // NumPad5 or Num5, a letter as itself, a hex code (0x4A), keys held together
-// (Ctrl+Shift+A).
+// (Ctrl+Shift+A), or as a number and nothing else (KeyCodes).
 struct KeyStyle {
+    KeyCodes codes;
+    bool all = false;              // any key, the mouse's buttons and its wheel too, by its one word (kAnyKeys; 3.9.0)
     bool hex = false;
     bool combos = false;
     bool chars = false;
@@ -607,9 +636,13 @@ struct Row {
     // A key:
     uint32_t vk = 0;               // 0: none, or a key the page has no name for (then `text` is shown)
     uint32_t held = 0;             // Ctrl, Shift and Alt held with it (VISE_KEY_MOD_*)
-    std::wstring default_text;
+    std::wstring default_text;     // as the file would have it
     uint32_t default_vk = 0;
-    std::vector<uint32_t> refuse;
+    uint32_t default_held = 0;
+    std::string default_cap;       // as the page names it
+    bool default_known = true;     // false: its default= names no key the page can read (3.8.0): left alone
+    std::vector<std::pair<uint32_t, uint32_t>> refuse;   // keys it can't take, each with what is held with it
+    bool needed = false;           // it can't be without a key, says modsettings.ini (keys_needed=; 3.8.0)
     bool alone = false;            // modsettings.ini's alone=1: where the key works the game gets no keys
     KeyStyle style;
     // One of `choices`:
@@ -618,10 +651,18 @@ struct Row {
     bool has_min = false, has_max = false;
     double min = 0.0, max = 0.0, step = 1.0;
     int decimals = 0;
+    // When its mod takes a change of it, and its value in the file as saved and
+    // as the game started with it: two values once the page saved another one
+    // while the game runs (3.7.2).
+    Takes takes = Takes::kUnknown;
+    std::wstring saved;
+    std::wstring started;
 };
 
-// What a mod is to the game: VODKA loads it, VISE loads it, VISE runs it.
-enum ModKind { kVodkaMod = 0, kVisePlugin, kViseScript };
+// What a mod is to the game: VODKA loads it, VISE loads it, VISE runs it. Or
+// it runs on its own, beside the game, and only its settings are here (3.8.0:
+// modsettings.ini's program=, for an editor that runs in a copy of the game, say).
+enum ModKind { kVodkaMod = 0, kVisePlugin, kViseScript, kOwnProgram };
 
 // A file (or a folder) of a mod: where it is with the mod turned on and with
 // it turned off.
@@ -642,18 +683,27 @@ struct ModRow {
     int kind = kVodkaMod;          // its own file's (ModKind)
     std::wstring key;              // its name to match by (match_name)
     std::vector<ModFile> files;    // its files, its own first; none: only its modsettings.ini was found
+    std::wstring program;          // kOwnProgram: the file that starts it (`running`: that file is there)
     bool on = true;                // turned on, as found (its own file in place)
     bool want_on = true;           // turned on once saved: its switch
     int group = 0;                 // its group in the list, as sorted when the page opened (sort_mods)
     bool turned = false;           // turned on or off by the page while the game runs: the game has it as it started
+    bool mend = false;             // its switch was turned and back: once saved, its files that aren't on or off as
+                                   // its own one is go along (3.8.0)
     std::string link;              // its GitHub page: "github.com/owner/repo"
     std::string needs;             // the mod it needs, by name
     std::wstring folder;           // its folder in the mods folder, when that has a modsettings.ini
     std::wstring file;             // its settings file ("": none)
     bool street = false;           // Street Scene's: `file` is its script storage (JSON), and a change goes to its race script too
-    Takes takes = Takes::kUnknown; // when it takes a change to that file
-    bool live = true;              // modsettings.ini: it takes a changed key at once
+    Takes takes = Takes::kUnknown; // when it takes a change its notes say nothing of, if the page knows (3.7.2)
+    Takes keys_take = Takes::kUnknown;   // when it takes a changed key of its modsettings.ini (live=; not there: not known)
+    bool watched = false;          // a script (nothing else): VISE starts and stops it while the game runs (3.7.2)
     std::vector<KeyInfo> declared; // modsettings.ini's keys
+    KeyCodes codes;                // its settings file keeps keys as numbers, says modsettings.ini (keys=codes ...)
+    std::vector<std::wstring> keys_refused;   // what none of its keys can be, by name (keys_refused=; 3.8.0)
+    std::vector<std::wstring> keys_needed;    // its settings that can't be without a key (keys_needed=; 3.8.0)
+    bool keys_shared = false;      // one key may do several of its things (keys_shared=1; 3.8.0)
+    bool keys_all = false;         // its keys are the game's own controls: any key will do (keys=all; 3.9.0)
     std::optional<std::string> disk;   // its settings file as found (none: there is none yet)
     std::optional<std::string> draft;  // its settings file as changed here, not saved yet
     std::vector<std::string> edits;    // what was changed here, for the log ("move_left_key=H")
@@ -687,6 +737,16 @@ struct Page {
     int button = 0;                // the window: 0 Ok, 1 Cancel; the question: a LeaveButton
     ModRow before;                 // the window's mod as it was when the window opened (Cancel)
     bool capture = false;          // waiting for a key for `row`
+    double esc_at = -1.0;          // Esc is held while it waits, since when; less than 0: it isn't (3.9.0)
+    uint32_t held_alone = 0;       // Shift, Ctrl or Alt pressed while it waits: the new key once let go (3.9.0)
+    bool wait_front = false;       // the game's window was in front while it waits (3.9.0)
+    double click_at = -10.0, wheel_at = -10.0;   // the mouse last clicked on the page, and turned its wheel there (3.9.0)
+    bool wheel_spent = false;      // the wheel's turn was picked as a key: the rest of it moves nothing (3.9.0)
+    // While the page waits for a key the game gets none (3.9.0): in the start
+    // menu, and in the pause menu when the mod that has the game's keys sees to
+    // it (ModPageOpen). Else the game closes its pause menu on Menu (Esc) then too.
+    bool keeps_keys = false;
+    bool mouse_swapped = false;    // Windows has the mouse's buttons changed over; a mod sees them as they are
     int repeats = 0;               // left or right held this many steps: bigger steps for a number
     std::string status;            // the last thing done, or what to do now
     Tone tone = kPlain;
@@ -694,7 +754,7 @@ struct Page {
     bool restart = false;          // closed by Save & Restart: the game is restarting
     std::string back_key = "Esc";  // the keyboard's Back key, as the page names it (Backspace when Esc is Menu)
     std::string alt_key;           // the keyboard's key for Y, as the page names it ("F"); empty: none
-    bool pad = false;              // a pad is what is used now: its buttons are named, else the keyboard's
+    std::string accept_key = "Enter", extra_key = "Space";   // those for A and X (3.9.0); empty: none
     int mod_top = 0;               // the first row shown, when a list scrolls
     int row_top = 0;
     // The window's row the list was last moved for. Keys move the highlight
@@ -711,6 +771,21 @@ struct Page {
     // The key hints at the foot. 3.5.0: Start Menu can ask for none (Open's
     // flag 2); the game's page always has them.
     bool hints = true;
+    // A mod's settings by themselves (3.10.0), opened by that mod's own line in
+    // the pause menu (own_line): no list of mods beside them, their headings as
+    // tabs. What is changed there is saved by itself (save_itself): no Ok, no
+    // question on the way out.
+    bool alone = false;
+    std::string title;             // the page's title then: that line's words, in capitals
+    std::string tab_keys[2];       // the keyboard's keys for the tab before and after, as the page names them
+    std::string first_back;        // its key for Back that the game's own menus name (R)
+    int part_hover = -1;           // the tab under the mouse (less than 0: none)
+    std::optional<std::string> edited;   // the settings as changed and not saved yet, when last looked at
+    double edited_at = 0.0;        // when they last changed
+    double save_next = 0.0;        // a save failed: when it is tried again (0: none did)
+    double opened_at = -1.0e9;     // when it opened (3.10.0): the second click of a double click isn't for it
+    int sure_row = -1;             // the setting that waits for a second press (sure)
+    double sure_at = 0.0;          // when it was pressed first
 };
 
 // A file of a mod the page turned off while the game runs (3.5.3). The mod
@@ -733,6 +808,12 @@ struct OffFiles {
 struct Env {
     std::vector<HKL> layouts;
     std::vector<Control> controls;
+    // The mod that has the game's keys in VODKA's place while it runs (3.9.0:
+    // its modsettings.ini's menu_keys=), and its keys for the menus' buttons.
+    // `controls` is empty then: VODKA makes nothing of the keys.
+    std::string keys_by;
+    std::vector<Control> menus;
+    std::function<bool()> alt_gr;  // whether the right Alt is down (AltGr comes as Ctrl, then Alt)
     std::function<std::optional<std::string>(const std::wstring&)> read;
     std::function<bool(const std::wstring&, const std::string&, std::string*)> write;
     std::function<void(const std::string&)> log;
@@ -1043,12 +1124,163 @@ struct Entry {
     std::wstring value;                // without quotes round it or a comment after it
     std::vector<std::wstring> notes;   // its own notes
     std::wstring block;                // all the notes it shares, as one paragraph
+    Takes takes = Takes::kUnknown;     // when its mod takes a change of it, as the notes say (3.7.2)
 };
 
 struct IniFile {
     std::vector<Entry> entries;
-    std::wstring comments;             // all its notes, lower case
 };
+
+// ------------------------------- when a change counts, as notes say (3.7.2) ----
+//
+// "Read again whenever it changes (no restart needed)", "a change counts as
+// soon as the file is saved": at once. "Change a value, save, and restart the
+// game", "read at game start": when the game starts again. What the page says
+// of a restart comes from this, so words that only look the part don't count:
+// a setting that restarts a race, a weapon that reloads, a car that explodes
+// at once. Notes that say both, or neither: it isn't known.
+
+struct Said {
+    bool once = false;    // the mod takes a change at once
+    bool start = false;   // it takes it when the game starts
+};
+
+// The words of `text` in lower case, "." between sentences and "," for the
+// other marks between words.
+std::vector<std::wstring> note_words(const std::wstring& text)
+{
+    std::vector<std::wstring> out;
+    std::wstring word;
+    const auto end_word = [&] {
+        if (!word.empty())
+            out.push_back(std::move(word));
+        word.clear();
+    };
+    const std::wstring low = lower(text);
+    for (std::size_t i = 0; i < low.size(); ++i) {
+        const wchar_t c = low[i] == L'\x2019' ? L'\'' : low[i];
+        const bool dot_inside = c == L'.' && !word.empty() && i + 1 < low.size() && iswalnum(low[i + 1]);   // 0.64, x.ini
+        if (iswalnum(c) || c == L'\'' || c == L'-' || c == L'_' || dot_inside) {
+            word += c;
+            continue;
+        }
+        end_word();
+        if (c == L'.' || c == L'!' || c == L'?' || c == L';')
+            out.push_back(L".");
+        else if (c != L' ' && c != L'\t' && c != L'\r' && c != L'\n')
+            out.push_back(L",");
+    }
+    end_word();
+    return out;
+}
+
+bool one_of(const std::wstring& word, std::initializer_list<const wchar_t*> list)
+{
+    return std::any_of(list.begin(), list.end(), [&](const wchar_t* w) { return word == w; });
+}
+
+// Whether the restart at `at` is one that isn't needed: "no restart", "without
+// having to restart the game", "a restart is not required". Not "nothing
+// changes until a restart": only words that belong to the need may stand
+// between the two.
+bool no_restart(const std::vector<std::wstring>& w, std::size_t at)
+{
+    bool need = false;
+    for (std::size_t i = at; i-- > 0;) {
+        if (one_of(w[i], {L"no", L"without", L"needn't"}))
+            return true;
+        if (one_of(w[i], {L"not", L"never", L"don't", L"doesn't", L"won't"}) && need)
+            return true;   // (not "do not restart the game while it saves")
+        const bool of_need = one_of(w[i], {L"need", L"needs", L"needed", L"needing", L"require", L"requires",
+                                           L"requiring", L"have", L"having"});
+        need = need || of_need;
+        if (!of_need && !one_of(w[i], {L"a", L"an", L"any", L"the", L"game", L"full", L"to", L"for"}))
+            break;
+    }
+    for (std::size_t i = at + 1; i < w.size(); ++i) {
+        if (one_of(w[i], {L"not", L"isn't", L"unnecessary", L"never"}))
+            return i + 1 >= w.size() || !one_of(w[i + 1], {L"enough", L"until"});
+        if (!one_of(w[i], {L"of", L"the", L"game", L"is"}))
+            break;
+    }
+    return false;
+}
+
+// What the notes `text` say of when the mod takes a change.
+Said said_of(const std::wstring& text)
+{
+    Said said;
+    const std::vector<std::wstring> all = note_words(text);
+    for (std::size_t from = 0; from < all.size();) {
+        std::size_t to = from;
+        while (to < all.size() && all[to] != L".")
+            ++to;
+        const std::vector<std::wstring> w(all.begin() + static_cast<std::ptrdiff_t>(from),
+                                          all.begin() + static_cast<std::ptrdiff_t>(to));
+        from = to + 1;
+        // The sentence's words with a blank round each, and the phrases in it.
+        std::wstring line = L" ";
+        for (const std::wstring& word : w)
+            line += word + L" ";
+        const auto any = [&line](std::initializer_list<const wchar_t*> phrases) {
+            return std::any_of(phrases.begin(), phrases.end(),
+                               [&](const wchar_t* p) { return has(line, std::wstring(L" ") + p + L" "); });
+        };
+        // It speaks of changing or saving the settings, not of what one does.
+        const bool of_change =
+            any({L"this file", L"the file", L"a change", L"any change", L"each change", L"every change", L"changes are",
+                 L"changes take", L"changes apply", L"changes count", L"changes work", L"changes here", L"changing this",
+                 L"changing it", L"change this", L"change it", L"edits", L"this setting", L"this value", L"the settings",
+                 L"settings are", L"all settings", L"new value", L"takes effect", L"take effect", L"whenever it changes",
+                 L"when it changes", L"when it is saved", L"once saved", L"when saved"});
+        // ("Changes are not applied at once", "this file is never read again".)
+        const bool denied = any({L"not", L"never", L"don't", L"doesn't", L"isn't", L"aren't", L"won't", L"can't",
+                                 L"cannot"});
+        bool once = false;
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            if (one_of(w[i], {L"restart", L"restarts", L"restarted", L"restarting", L"relaunch", L"relaunched",
+                              L"relaunching"})) {
+                // The game's, not a race's ("restarts the race").
+                if (i + 2 < w.size() && one_of(w[i + 1], {L"the", L"a", L"an", L"your", L"this", L"that", L"each"}) &&
+                    !one_of(w[i + 2], {L"game", L"title", L"port", L"runner", L"launcher", L"app", L"program", L"client",
+                                       L"gta", L"gtavi", L"larp", L"vodka", L"victory", L"darner", L"vise"}))
+                    continue;
+                (no_restart(w, i) ? said.once : said.start) = true;
+            }
+            // "Read again whenever it changes", "reads this file again".
+            if (one_of(w[i], {L"read", L"reads"})) {
+                for (std::size_t j = i + 1; j < w.size() && j <= i + 4 && w[j] != L","; ++j)
+                    once = once || (w[j] == L"again" && (j == i + 1 || of_change));
+            }
+        }
+        if (any({L"re-read", L"reread", L"re-reads", L"rereads", L"hot reload", L"hot-reload", L"hot reloaded",
+                 L"hot-reloaded", L"live reload", L"live-reload"}))
+            once = true;
+        if (any({L"reload", L"reloads", L"reloaded"}) && (of_change || any({L"settings", L"config", L"ini", L"toml"})))
+            once = true;
+        if (of_change &&
+            any({L"at once", L"immediately", L"instantly", L"right away", L"straight away", L"on the fly",
+                 L"in real time", L"as soon as", L"while you play", L"while playing", L"while you're playing",
+                 L"while the game runs", L"while the game is running", L"within seconds", L"within a few seconds",
+                 L"within a second"}))
+            once = true;
+        said.once = said.once || (once && !denied);
+        if (any({L"at game start", L"at the game's start", L"at the start of the game", L"at start", L"at startup",
+                 L"at start-up", L"at launch", L"on start", L"on startup", L"on start-up", L"on launch",
+                 L"on game start", L"when the game starts", L"when the game is started", L"when the game launches",
+                 L"next start", L"next launch", L"next time the game", L"next time you start", L"game starts again",
+                 L"read once", L"loaded once"}))
+            said.start = true;
+    }
+    return said;
+}
+
+// When a mod takes a change, as these notes say.
+Takes takes_of(const std::wstring& notes)
+{
+    const Said said = said_of(notes);
+    return said.once == said.start ? Takes::kUnknown : said.once ? Takes::kAtOnce : Takes::kAtStart;
+}
 
 bool is_aside(const std::wstring& note)
 {
@@ -1190,6 +1422,21 @@ IniFile read_ini(const std::string& bytes, const std::wstring& file_name = {})
     };
     std::vector<Block> blocks;
     std::vector<std::wstring> lines;    // notes since a blank line, a [section] or an entry
+    // The notes that are no setting's (3.7.2), by [section] (lower case; ""
+    // before any): what they say of when a change counts goes for all the
+    // settings there, and what the ones before any [section] say for the file.
+    std::map<std::wstring, std::vector<std::wstring>> loose;
+    const auto let_go = [&](const std::wstring& at) {
+        if (lines.empty())
+            return;
+        auto& to = loose[lower(at)];
+        for (std::wstring& note : lines)
+            to.push_back(std::move(note));
+        to.push_back(L".");   // two blocks are never one sentence
+        lines.clear();
+    };
+    bool noted = false;                 // a setting was seen, or notes above one were let go
+    bool top = false;                   // the first block is the file's first notes, right above its first setting
     std::wstring section;
     bool after_entry = false;           // the line above is an entry
     std::ptrdiff_t shared = -1;         // the notes the entry above has, for the one below it
@@ -1202,7 +1449,8 @@ IniFile read_ini(const std::string& bytes, const std::wstring& file_name = {})
         const std::wstring line = trim(line_text(text.substr(start, end - start)));
         start = end + 1;
         if (line.empty()) {
-            lines.clear();
+            noted = noted || !lines.empty();
+            let_go(section);
             after_entry = false;
             shared = -1;
             continue;
@@ -1211,18 +1459,23 @@ IniFile read_ini(const std::string& bytes, const std::wstring& file_name = {})
             std::wstring note = line;
             while (!note.empty() && (note[0] == L';' || note[0] == L'#'))
                 note = trim(note.substr(1));
-            ini.comments += lower(note) + L"\n";
             if (is_aside(note))
                 lines.clear();
             else if (!note.empty() && (own_name.empty() || !has(lower(note), own_name)))
                 lines.push_back(note);
+            else if (!note.empty())
+                loose[lower(section)].push_back(note + L".");   // the file's title
             after_entry = false;
             shared = -1;
             continue;
         }
         if (line[0] == L'[') {
             section = section_name(line);
-            lines.clear();
+            // Right above the first [section], the file's first notes are about
+            // the file; further down, notes there are the section's.
+            const bool title = !noted;
+            noted = noted || !lines.empty();
+            let_go(title ? std::wstring() : section);
             after_entry = false;
             shared = -1;
             continue;
@@ -1239,6 +1492,8 @@ IniFile read_ini(const std::string& bytes, const std::wstring& file_name = {})
         e.key = trim(line.substr(0, eq));
         e.value = value_of(line.substr(eq + 1));
         const std::size_t index = ini.entries.size();
+        top = top || (!noted && !lines.empty());
+        noted = true;
         if (!lines.empty()) {
             blocks.push_back({lines, {index}});
             shared = static_cast<std::ptrdiff_t>(blocks.size()) - 1;
@@ -1253,6 +1508,7 @@ IniFile read_ini(const std::string& bytes, const std::wstring& file_name = {})
         after_entry = true;
         ini.entries.push_back(std::move(e));
     }
+    let_go(section);
     for (const Block& b : blocks) {
         std::vector<std::wstring> keys;
         for (std::size_t i : b.entries)
@@ -1264,6 +1520,36 @@ IniFile read_ini(const std::string& bytes, const std::wstring& file_name = {})
             e.notes = notes_of(b.lines, anchors, k);
             e.block = all;
         }
+        // Each setting with a part of its own: what comes before the first is no
+        // setting's ("X: settings, read at game start." above "aspect: ...").
+        std::vector<bool> own(keys.size(), false);
+        for (const Anchor& a : anchors)
+            own[a.key] = true;
+        if (std::all_of(own.begin(), own.end(), [](bool o) { return o; })) {
+            auto& to = loose[lower(ini.entries[b.entries[0]].section)];
+            for (std::wstring& note : notes_of(b.lines, anchors, keys.size()))
+                to.push_back(std::move(note));
+            to.push_back(L".");
+        }
+    }
+    // When a change of each counts (3.7.2): its own notes say, else the notes of
+    // no setting in its [section], else the ones before any [section]. A file
+    // whose first notes stand right above its first setting may mean all of it
+    // by a restart they ask for.
+    std::map<std::wstring, Said> said;
+    for (const auto& [at, notes] : loose)
+        said[at] = said_of(paragraph(notes));
+    if (top && !said[L""].once && !said[L""].start) {
+        const Said first = said_of(paragraph(ini.entries[blocks[0].entries[0]].notes));
+        said[L""].start = first.start && !first.once;
+    }
+    for (Entry& e : ini.entries) {
+        Said s = said_of(paragraph(e.notes));
+        for (const std::wstring& at : {lower(e.section), std::wstring()}) {
+            if (!s.once && !s.start)
+                s = said[at];
+        }
+        e.takes = s.once == s.start ? Takes::kUnknown : s.once ? Takes::kAtOnce : Takes::kAtStart;
     }
     return ini;
 }
@@ -1341,24 +1627,6 @@ std::optional<std::string> set_entry(const std::string& bytes, const std::wstrin
         return bom ? std::string("\xEF\xBB\xBF") + out : out;
     }
     return std::nullopt;
-}
-
-// When a mod takes a change, as its notes say: "no restart needed", "read
-// again", "reload" (at once); "restart the game", "read at game start" (when
-// it starts again).
-Takes takes_of(const std::wstring& comments)
-{
-    for (const wchar_t* at_once : {L"no restart", L"read again", L"reload", L"at once", L"without restart",
-                                   L"while playing", L"while you play"}) {
-        if (has(comments, at_once))
-            return Takes::kAtOnce;
-    }
-    for (const wchar_t* at_start : {L"restart", L"at game start", L"at start", L"when the game starts", L"next start",
-                                    L"game starts again"}) {
-        if (has(comments, at_start))
-            return Takes::kAtStart;
-    }
-    return Takes::kUnknown;
 }
 
 // ------------------------------------------- what a setting can be ----
@@ -1460,6 +1728,9 @@ std::vector<std::wstring> named_words(const std::vector<std::wstring>& notes, co
             std::wstring word;
             if (eq != std::wstring::npos && eq > 0 && eq + 1 < piece.size()) {
                 word = trim(piece.substr(0, eq));
+                // ("How the day goes: 1 = ..." names 1; 3.8.0.)
+                if (const auto colon = word.rfind(L':'); colon != std::wstring::npos)
+                    word = trim(word.substr(colon + 1));
                 if (trim(piece.substr(eq + 1)).empty())
                     word.clear();
             } else {
@@ -1572,7 +1843,12 @@ std::wstring meaning_of(const std::vector<std::wstring>& notes, const std::wstri
     if (v.empty())
         return {};
     for (const std::wstring& note : notes) {
-        for (const std::wstring& piece : pieces(note, L",;()")) {
+        for (std::wstring piece : pieces(note, L",;()")) {
+            // ("How the day goes: 1 = ..." says what 1 is; 3.8.0.)
+            const auto eq = piece.find(L'=');
+            const auto colon = eq == std::wstring::npos ? eq : piece.rfind(L':', eq);
+            if (colon != std::wstring::npos)
+                piece = trim(piece.substr(colon + 1));
             const std::wstring p = lower(piece);
             if (!starts_with(p, v))
                 continue;
@@ -1774,6 +2050,239 @@ bool read_key(const std::wstring& text, const std::vector<HKL>& layouts, uint32_
     return vk != 0;
 }
 
+// What Ctrl, Shift and Alt add to a key's number (3.8.0), each with its
+// VISE_KEY_MOD_*.
+std::vector<std::pair<uint32_t, uint32_t>> added_by(const KeyCodes& codes)
+{
+    return {{codes.ctrl, VISE_KEY_MOD_CTRL}, {codes.shift, VISE_KEY_MOD_SHIFT}, {codes.alt, VISE_KEY_MOD_ALT}};
+}
+
+// The key a settings file keeps as a number (3.8.0), and what is held with it:
+// 66 is B, and 322 is Ctrl+B where Ctrl adds 256. False: it is no key.
+bool read_code(const std::wstring& text, const KeyCodes& codes, uint32_t& vk, uint32_t& held)
+{
+    vk = 0;
+    held = 0;
+    const std::wstring t = trim(text);
+    if (t.empty() || t.size() > 9 || t.find_first_not_of(L"0123456789") != std::wstring::npos)
+        return false;
+    uint32_t code = static_cast<uint32_t>(_wtoi(t.c_str())), with = 0;
+    for (const auto& [adds, mod] : added_by(codes)) {
+        if (code & adds) {
+            code -= adds;
+            with |= mod;
+        }
+    }
+    if (code == 0 || code >= 255)
+        return false;
+    vk = code;
+    held = with;
+    return true;
+}
+
+// The key of such a number with nothing held; 0: it is none.
+uint32_t key_by_code(const std::wstring& text)
+{
+    uint32_t vk = 0, held = 0;
+    return read_code(text, KeyCodes{}, vk, held) ? vk : 0;
+}
+
+// What of `held` (VISE_KEY_MOD_*) can go with a key there.
+uint32_t held_by_code(uint32_t held, const KeyCodes& codes)
+{
+    uint32_t out = 0;
+    for (const auto& [adds, mod] : added_by(codes))
+        out |= adds ? held & mod : 0u;
+    return out;
+}
+
+// The number of a key with what is held with it; 0: no key.
+std::wstring code_text(uint32_t vk, uint32_t held, const KeyCodes& codes)
+{
+    uint32_t code = vk;
+    for (const auto& [adds, mod] : added_by(codes))
+        code += vk && (held & mod) ? adds : 0u;
+    return std::to_wstring(code);
+}
+
+// ------------------------------------------------ any key (3.9.0) ----
+//
+// A mod whose keys are the game's own controls takes every key of the keyboard,
+// the mouse's buttons and its wheel: its modsettings.ini says keys=all. Its
+// settings file has one word for each (these, letters, digits, Num0 to Num9, F1
+// to F24), or "none". Windows has no key code for the wheel: two numbers that
+// are no key's stand for its two ways.
+constexpr uint32_t kWheelUp = 0x101, kWheelDown = 0x102;
+constexpr wchar_t kNoKeyWord[] = L"none";
+
+struct AnyKey {
+    uint32_t vk;
+    const wchar_t* word;    // as the file has it
+    const char* cap;        // as the page names it; nullptr: as any other mod's
+};
+
+constexpr AnyKey kAnyKeys[] = {
+    {VK_LBUTTON, L"Mouse1", "Left Mouse"},
+    {VK_RBUTTON, L"Mouse2", "Right Mouse"},
+    {VK_MBUTTON, L"Mouse3", "Middle Mouse"},
+    {VK_XBUTTON1, L"Mouse4", "Mouse 4"},
+    {VK_XBUTTON2, L"Mouse5", "Mouse 5"},
+    {kWheelUp, L"WheelUp", "Wheel Up"},
+    {kWheelDown, L"WheelDown", "Wheel Down"},
+    {VK_BACK, L"Backspace", nullptr},
+    {VK_TAB, L"Tab", nullptr},
+    {VK_RETURN, L"Enter", nullptr},
+    {VK_PAUSE, L"Pause", nullptr},
+    {VK_CAPITAL, L"CapsLock", nullptr},
+    {VK_ESCAPE, L"Esc", nullptr},
+    {VK_SPACE, L"Space", nullptr},
+    {VK_PRIOR, L"PageUp", nullptr},
+    {VK_NEXT, L"PageDown", nullptr},
+    {VK_END, L"End", nullptr},
+    {VK_HOME, L"Home", nullptr},
+    {VK_LEFT, L"Left", nullptr},
+    {VK_UP, L"Up", nullptr},
+    {VK_RIGHT, L"Right", nullptr},
+    {VK_DOWN, L"Down", nullptr},
+    {VK_INSERT, L"Insert", nullptr},
+    {VK_DELETE, L"Delete", nullptr},
+    {VK_MULTIPLY, L"NumMul", nullptr},
+    {VK_ADD, L"NumAdd", nullptr},
+    {VK_SUBTRACT, L"NumSub", nullptr},
+    {VK_DECIMAL, L"NumDecimal", nullptr},
+    {VK_DIVIDE, L"NumDiv", nullptr},
+    {VK_SHIFT, L"Shift", nullptr},
+    {VK_CONTROL, L"Ctrl", nullptr},
+    {VK_MENU, L"Alt", nullptr},
+    {VK_LSHIFT, L"LShift", "Left Shift"},
+    {VK_RSHIFT, L"RShift", "Right Shift"},
+    {VK_LCONTROL, L"LCtrl", "Left Ctrl"},
+    {VK_RCONTROL, L"RCtrl", "Right Ctrl"},
+    {VK_LMENU, L"LAlt", "Left Alt"},
+    {VK_RMENU, L"RAlt", "Right Alt"},
+    // Named by where they are on an American keyboard; the page names them by
+    // the character they type on the one in use.
+    {VK_OEM_1, L"Semicolon", nullptr},
+    {VK_OEM_PLUS, L"Equals", nullptr},
+    {VK_OEM_COMMA, L"Comma", nullptr},
+    {VK_OEM_MINUS, L"Minus", nullptr},
+    {VK_OEM_PERIOD, L"Period", nullptr},
+    {VK_OEM_2, L"Slash", nullptr},
+    {VK_OEM_3, L"Grave", nullptr},
+    {VK_OEM_4, L"LBracket", nullptr},
+    {VK_OEM_5, L"Backslash", nullptr},
+    {VK_OEM_6, L"RBracket", nullptr},
+    {VK_OEM_7, L"Quote", nullptr},
+    {VK_OEM_102, L"Less", nullptr},   // left of Z where a keyboard has one more key: < > |
+};
+
+// Left and right Shift, Ctrl and Alt as one key each (as bindings.ini names them).
+uint32_t plain_vk(uint32_t vk)
+{
+    switch (vk) {
+    case VK_LSHIFT: case VK_RSHIFT: return VK_SHIFT;
+    case VK_LCONTROL: case VK_RCONTROL: return VK_CONTROL;
+    case VK_LMENU: case VK_RMENU: return VK_MENU;
+    default: return vk;
+    }
+}
+
+// Whether the keyboard sends a key with its mark for the keys of the second kind
+// (the arrows and those above them, not the number pad's).
+bool is_extended(uint32_t vk)
+{
+    return (vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_INSERT || vk == VK_DELETE || vk == VK_DIVIDE ||
+           vk == VK_RCONTROL || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN || vk == VK_APPS;
+}
+
+// Whether two such keys are one: Shift is its left and its right one (a digit
+// and its number pad key are two).
+bool same_any_key(uint32_t a, uint32_t b)
+{
+    return a != 0 && (a == b || (plain_vk(a) == plain_vk(b) && (a == plain_vk(a) || b == plain_vk(b))));
+}
+
+// What modsettings.ini's keys= says: any key will do.
+bool any_keys(const std::wstring& value)
+{
+    const std::vector<std::wstring> words = words_of(value);
+    return !words.empty() && same_word(words[0], L"all");
+}
+
+// The word such a file has for the key `vk`; empty: it has none.
+std::wstring any_key_word(uint32_t vk)
+{
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
+        return std::wstring(1, static_cast<wchar_t>(vk));
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9)
+        return L"Num" + std::to_wstring(vk - VK_NUMPAD0);
+    if (vk >= VK_F1 && vk <= VK_F24)
+        return L"F" + std::to_wstring(vk - VK_F1 + 1);
+    for (const AnyKey& k : kAnyKeys) {
+        if (k.vk == vk)
+            return k.word;
+    }
+    return {};
+}
+
+// The key a word there means, capitals or not, with spaces or without ("Caps
+// Lock"), or by another name players use; 0: none, or no word for a key.
+uint32_t any_key(const std::wstring& text)
+{
+    std::wstring w;
+    for (wchar_t c : lower(trim(text))) {
+        if (c != L' ' && c != L'_')
+            w += c;
+    }
+    if (starts_with(w, L"numpad"))
+        w = L"num" + w.substr(6);
+    for (uint32_t vk = '0'; vk <= VK_F24; ++vk) {   // letters, digits, the number pad's, F1 to F24
+        const bool named = (vk >= 'A' && vk <= 'Z') || vk <= '9' || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) || vk >= VK_F1;
+        if (named && w == lower(any_key_word(vk)))
+            return vk;
+    }
+    for (const AnyKey& k : kAnyKeys) {
+        if (w == lower(k.word))
+            return k.vk;
+    }
+    static const struct {
+        const wchar_t* word;
+        uint32_t vk;
+    } others[] = {{L"leftshift", VK_LSHIFT},   {L"rightshift", VK_RSHIFT}, {L"leftctrl", VK_LCONTROL},
+                  {L"rightctrl", VK_RCONTROL}, {L"control", VK_CONTROL},   {L"leftalt", VK_LMENU},
+                  {L"rightalt", VK_RMENU},     {L"lmb", VK_LBUTTON},       {L"leftmouse", VK_LBUTTON},
+                  {L"rmb", VK_RBUTTON},        {L"rightmouse", VK_RBUTTON}, {L"mmb", VK_MBUTTON},
+                  {L"middlemouse", VK_MBUTTON}, {L"mb4", VK_XBUTTON1},     {L"mb5", VK_XBUTTON2},
+                  {L"return", VK_RETURN},      {L"escape", VK_ESCAPE},     {L"bksp", VK_BACK},
+                  {L"back", VK_BACK},          {L"spacebar", VK_SPACE},    {L"caps", VK_CAPITAL},
+                  {L"pgup", VK_PRIOR},         {L"pgdn", VK_NEXT},         {L"ins", VK_INSERT},
+                  {L"del", VK_DELETE},         {L"dot", VK_OEM_PERIOD},    {L"<", VK_OEM_102}};
+    for (const auto& k : others) {
+        if (w == k.word)
+            return k.vk;
+    }
+    return 0;
+}
+
+// Whether such a file says that a setting has no key.
+bool says_no_key(const std::wstring& text)
+{
+    const std::wstring w = lower(trim(text));
+    return w.empty() || w == kNoKeyWord || w == L"unbound" || w == L"off";
+}
+
+// How the page names such a key: Left Mouse, Caps Lock, Ä (and Comma, Period and
+// Minus by their names: alone in a key's cap one hardly sees them).
+std::string any_key_cap(uint32_t vk, const std::vector<HKL>& layouts)
+{
+    for (const AnyKey& k : kAnyKeys) {
+        if (k.vk == vk && k.cap)
+            return k.cap;
+    }
+    const std::string cap = key_cap(vk, layouts);
+    return cap == "," ? "Comma" : cap == "." ? "Period" : cap == "-" ? "Minus" : cap;
+}
+
 // A key and the keys held with it, as the page names them: Ctrl+Shift+A.
 std::string combo_cap(uint32_t vk, uint32_t held, const std::vector<HKL>& layouts)
 {
@@ -1815,8 +2324,10 @@ std::string sentence(std::string text)
 
 // A setting of a mod's settings file as a row: a key, one of a few values, a
 // number, or text the page can't change. `keys`: the file's settings, lower
-// case.
-Row row_of(const Entry& e, const std::vector<std::wstring>& keys, const std::vector<HKL>& layouts)
+// case. `codes`: whether the file keeps its keys as numbers, and how; `all`:
+// its keys can be any (3.9.0).
+Row row_of(const Entry& e, const std::vector<std::wstring>& keys, const std::vector<HKL>& layouts,
+           const KeyCodes& codes = {}, bool all = false)
 {
     Row r;
     r.section = e.section;
@@ -1824,13 +2335,24 @@ Row row_of(const Entry& e, const std::vector<std::wstring>& keys, const std::vec
     r.text = e.value;
     r.label = label_of(e.key);
     r.notes = e.notes;
+    r.takes = e.takes;
     const std::wstring para = paragraph(e.notes);
     r.about = utf8(about_text(para));
     const std::wstring v = trim(e.value);
     if (key_setting(e.key)) {
         r.kind = Row::kKey;
         r.style = key_style(e.block.empty() ? para : e.block, v);
-        read_key(v, layouts, r.vk, r.held);
+        r.style.codes = codes;
+        r.style.all = all;
+        if (all) {
+            r.style.combos = false;
+            r.vk = any_key(v);
+        } else if (codes) {
+            r.style.combos = false;   // what can be held with a key: as `codes` says
+            read_code(v, codes, r.vk, r.held);
+        } else {
+            read_key(v, layouts, r.vk, r.held);
+        }
         return r;
     }
     if (auto choices = choices_of(e.notes, v, keys); choices.size() >= 2) {
@@ -2246,7 +2768,6 @@ bool settings_changed(const ModRow& m)
 void street_rows(ModRow& m, const Env& env)
 {
     m.rows.clear();
-    m.takes = Takes::kOnResume;
     JsonMembers members;
     if (const auto bytes = settings_text(m)) {
         if (auto parsed = json_members(*bytes))
@@ -2282,6 +2803,7 @@ void street_rows(ModRow& m, const Env& env)
         r.id = from_utf8(std::string("set_") + s.name);
         r.label = s.label;
         r.about = s.about;
+        r.takes = Takes::kOnResume;
         r.choices = street_choices(s);
         const int v = street_value(members, s);
         r.text = s.choices ? r.choices[static_cast<std::size_t>(v - 1)] : std::wstring(v ? L"1" : L"0");
@@ -2302,9 +2824,133 @@ void street_rows(ModRow& m, const Env& env)
     }
 }
 
-// The rows of `m`: modsettings.ini's keys first, then the rest of its
-// settings file (a heading for each [section]), then Restore default keys
-// (modsettings.ini's) and Undo changes (once the page changed the file).
+// The values of a settings file, by the settings' names and [section]s: what
+// changed since it was saved, or since the game started (3.7.2).
+class FileValues {
+public:
+    explicit FileValues(std::vector<Entry> entries) : entries_(std::move(entries)), taken_(entries_.size(), false) {}
+    explicit FileValues(const std::optional<std::string>& bytes)
+        : FileValues(bytes ? read_ini(*bytes).entries : std::vector<Entry>{})
+    {
+    }
+    // The value of `key`, in any section: the last one, as build_rows takes a
+    // key of modsettings.ini. Nothing: it isn't there.
+    std::optional<std::wstring> last(const std::wstring& key) const
+    {
+        for (std::size_t i = entries_.size(); i-- > 0;) {
+            if (same_word(entries_[i].key, key))
+                return entries_[i].value;
+        }
+        return std::nullopt;
+    }
+    // The value of `key` of [section], each time the next one of that name.
+    std::optional<std::wstring> next(const std::wstring& section, const std::wstring& key)
+    {
+        for (std::size_t i = 0; i < entries_.size(); ++i) {
+            if (!taken_[i] && same_word(entries_[i].key, key) && same_word(entries_[i].section, section)) {
+                taken_[i] = true;
+                return entries_[i].value;
+            }
+        }
+        return std::nullopt;
+    }
+
+private:
+    std::vector<Entry> entries_;
+    std::vector<bool> taken_;
+};
+
+// Whether a settings file names its keys by their number codes (3.8.0):
+// key_open=66 is B. A code of two digits or more says so, unless another key
+// there has a name (F11): a file has one way for all of
+// its keys. Without one, "7" is the key 7. 0: no key. (Its modsettings.ini can
+// say it for certain: keys=codes, key_codes.)
+bool keys_by_code(const IniFile& ini, const std::vector<KeyInfo>& declared)
+{
+    bool codes = false;
+    for (const Entry& e : ini.entries) {
+        const std::wstring v = trim(e.value);
+        const bool key = key_setting(e.key) || std::any_of(declared.begin(), declared.end(), [&](const KeyInfo& k) {
+            return same_word(from_utf8(k.id), e.key);
+        });
+        if (!key || v.empty() || v == L"0")
+            continue;
+        if (!key_by_code(v)) {
+            if (is_number(v))
+                continue;   // no key at all (key_repeat_ms=400)
+            return false;
+        }
+        codes = codes || v.size() >= 2;
+    }
+    return codes;
+}
+
+// What modsettings.ini's keys= says of its settings file (3.8.0): "codes",
+// and, where the mod takes keys held together, what Ctrl, Shift and Alt add to
+// a key's number: "codes, Ctrl 256, Shift 512, Alt 1024". Each has to be a
+// number above every key's with a bit of its own (256, 512, 1024 ...), or it
+// is left out: else no number could be read back.
+KeyCodes key_codes(const std::wstring& value)
+{
+    KeyCodes codes;
+    const std::vector<std::wstring> words = words_of(value);   // (none twice)
+    codes.on = codes.told = !words.empty() && same_word(words[0], L"codes");
+    for (std::size_t i = 1; codes.on && i + 1 < words.size(); ++i) {
+        const std::wstring& number = words[i + 1];
+        const uint32_t adds = is_number(number) && number.size() <= 9 ? static_cast<uint32_t>(_wtoi(number.c_str())) : 0;
+        if (adds < 256 || (adds & (adds - 1)) != 0)
+            continue;
+        if (same_word(words[i], L"ctrl"))
+            codes.ctrl = adds;
+        else if (same_word(words[i], L"shift"))
+            codes.shift = adds;
+        else if (same_word(words[i], L"alt"))
+            codes.alt = adds;
+    }
+    return codes;
+}
+
+// The key a default= of modsettings.ini means for such a file: its number, of
+// two digits or more, or its name (Shift and Tab too, which the page takes for
+// no other key), with Ctrl+, Shift+ or Alt+ before it where `codes` has them:
+// these go to `with`. 0: none.
+uint32_t default_by_code(const std::wstring& text, const std::vector<HKL>& layouts, const KeyCodes& codes = {},
+                         uint32_t* with = nullptr)
+{
+    const std::wstring t = lower(trim(text));
+    uint32_t vk = 0, held = 0, unused = 0;
+    uint32_t& also = with ? *with : unused;
+    also = 0;
+    if (t.size() >= 2 && read_code(t, codes, vk, held)) {
+        also = held;
+        return vk;
+    }
+    static const struct {
+        const wchar_t* name;
+        uint32_t vk;
+    } named[] = {{L"shift", VK_SHIFT}, {L"ctrl", VK_CONTROL}, {L"alt", VK_MENU},
+                 {L"capslock", VK_CAPITAL}, {L"caps lock", VK_CAPITAL}};
+    for (const auto& k : named) {
+        if (t == k.name)
+            return k.vk;
+    }
+    if (!read_key(t, layouts, vk, held) || held_by_code(held, codes) != held)
+        return 0;
+    also = held;
+    return vk;
+}
+
+// A line a mod keeps in its settings file for itself (3.8.0): its notes start
+// with "Not a setting".
+bool no_setting(const Entry& e)
+{
+    return starts_with(lower(paragraph(e.notes)), L"not a setting");
+}
+
+// The rows of `m`: modsettings.ini's keys first (those the settings file has
+// under a [section] stand there, 3.8.0), then the rest of its settings file (a
+// heading for each [section]), then Restore default keys (modsettings.ini's)
+// and Undo changes (once the page changed the file).
 void build_rows(ModRow& m, const Env& env)
 {
     if (m.street) {
@@ -2314,11 +2960,52 @@ void build_rows(ModRow& m, const Env& env)
     m.rows.clear();
     const std::optional<std::string> bytes = settings_text(m);
     const IniFile ini = bytes ? read_ini(*bytes, leaf(m.file)) : IniFile{};
-    m.takes = bytes ? takes_of(ini.comments) : Takes::kUnknown;
+    // The file as saved, and as the game started with it: the copy kept for
+    // Undo changes, once the page saved a change this run.
+    FileValues saved = m.draft ? FileValues(m.disk) : FileValues(ini.entries);
+    const bool kept = backed_up(env, m.file);
+    FileValues started(kept ? env.read(backup_path(env, m.file)) : std::nullopt);
     std::vector<std::wstring> keys;
     for (const Entry& e : ini.entries)
         keys.push_back(lower(trim(e.key)));
+    KeyCodes codes = m.codes;
+    codes.on = !m.keys_all && (codes.on || keys_by_code(ini, m.declared));
+    // Keys a row can't take, as modsettings.ini names them (or by their numbers,
+    // among numbers), each for itself: Ctrl+Z isn't Z (3.8.0).
+    const auto refuse = [&](Row& r, const std::vector<std::wstring>& names) {
+        for (const std::wstring& name : names) {
+            uint32_t vk = 0, held = 0;
+            if (m.keys_all)
+                vk = any_key(name);
+            else if (codes)
+                vk = default_by_code(name, env.layouts, codes, &held);
+            else
+                read_key(name, env.layouts, vk, held);
+            if (vk)
+                r.refuse.emplace_back(vk, held);
+        }
+    };
+    // What modsettings.ini says of all its keys at once.
+    const auto as_all = [&](Row& r) {
+        refuse(r, m.keys_refused);
+        r.needed = std::any_of(m.keys_needed.begin(), m.keys_needed.end(),
+                               [&](const std::wstring& id) { return same_word(id, r.id); });
+    };
     std::vector<std::wstring> shown_keys;   // modsettings.ini's (lower case)
+    std::map<std::size_t, Row> placed;      // those under a [section] of the file, by their line there
+    std::vector<Row> missing;               // those the file has no line for (yet), where others stand under a [section]
+    const auto line_of = [&](const std::wstring& id) {   // the last one with that name; none: past the end
+        std::size_t line = ini.entries.size();
+        for (std::size_t i = 0; i < ini.entries.size(); ++i) {
+            if (same_word(ini.entries[i].key, id))
+                line = i;
+        }
+        return line;
+    };
+    const bool in_sections = std::any_of(m.declared.begin(), m.declared.end(), [&](const KeyInfo& ki) {
+        const std::size_t line = line_of(from_utf8(ki.id));
+        return line < ini.entries.size() && !ini.entries[line].section.empty();
+    });
     for (const KeyInfo& ki : m.declared) {
         Row r;
         r.kind = Row::kKey;
@@ -2326,26 +3013,54 @@ void build_rows(ModRow& m, const Env& env)
         r.id = from_utf8(ki.id);
         r.label = ki.name;
         r.about = ki.about;
-        r.default_text = ki.default_text;
-        r.default_vk = key_code(ki.default_text, env.layouts);
-        r.text = ki.default_text;
-        for (const Entry& e : ini.entries) {
-            if (same_word(e.key, r.id))
-                r.text = e.value;
+        r.style.codes = codes;
+        r.style.all = m.keys_all;
+        r.default_text = codes && trim(ki.default_text) == L"0" ? std::wstring() : ki.default_text;   // (no key there)
+        r.default_vk = m.keys_all ? any_key(r.default_text)
+                       : codes    ? default_by_code(r.default_text, env.layouts, codes, &r.default_held)
+                                  : key_code(r.default_text, env.layouts);
+        if (m.keys_all) {
+            r.default_known = r.default_vk || says_no_key(r.default_text);
+            r.default_text = r.default_vk ? any_key_word(r.default_vk) : kNoKeyWord;
         }
-        r.vk = key_code(r.text, env.layouts);
-        for (const auto& name : ki.refuse) {
-            if (const uint32_t vk = key_code(name, env.layouts))
-                r.refuse.push_back(vk);
+        if (codes) {
+            r.default_known = r.default_vk || trim(r.default_text).empty();
+            r.default_text = code_text(r.default_vk, r.default_held, codes);
         }
+        if (r.default_vk)
+            r.default_cap = m.keys_all ? any_key_cap(r.default_vk, env.layouts)
+                            : codes    ? combo_cap(r.default_vk, r.default_held, env.layouts)
+                                       : key_name(r.default_text, r.default_vk);
+        const std::size_t line = line_of(r.id);
+        r.text = line < ini.entries.size() ? ini.entries[line].value : r.default_text;
+        if (m.keys_all)
+            r.vk = any_key(r.text);
+        else if (codes)
+            read_code(r.text, codes, r.vk, r.held);
+        else
+            r.vk = key_code(r.text, env.layouts);
+        refuse(r, ki.refuse);
+        as_all(r);
+        if (r.needed && !r.default_vk)
+            r.default_known = false;   // none by default, but it can't be without: no default here
         r.alone = ki.alone;
+        r.takes = m.keys_take != Takes::kUnknown ? m.keys_take : m.takes;
+        r.saved = saved.last(r.id).value_or(r.default_text);
+        r.started = kept ? started.last(r.id).value_or(r.default_text) : r.saved;
         shown_keys.push_back(lower(r.id));
-        m.rows.push_back(std::move(r));
+        if (line < ini.entries.size() && !ini.entries[line].section.empty())
+            placed.emplace(line, std::move(r));
+        else if (line == ini.entries.size() && in_sections)
+            missing.push_back(std::move(r));
+        else
+            m.rows.push_back(std::move(r));
     }
     std::wstring section = L"\x01";   // none shown yet
     bool heading = m.rows.empty();    // the settings below have a heading (or need none)
-    for (const Entry& e : ini.entries) {
-        if (listed(shown_keys, lower(trim(e.key))))
+    for (std::size_t i = 0; i < ini.entries.size(); ++i) {
+        const Entry& e = ini.entries[i];
+        const auto own = placed.find(i);
+        if (own == placed.end() && (listed(shown_keys, lower(trim(e.key))) || no_setting(e)))
             continue;
         if (lower(e.section) != lower(section)) {
             section = e.section;
@@ -2365,7 +3080,20 @@ void build_rows(ModRow& m, const Env& env)
             m.rows.push_back(std::move(h));
             heading = true;
         }
-        m.rows.push_back(row_of(e, keys, env.layouts));
+        if (own != placed.end()) {
+            m.rows.push_back(std::move(own->second));
+            if (std::next(own) == placed.end())
+                std::move(missing.begin(), missing.end(), std::back_inserter(m.rows));   // after the last of them
+            continue;
+        }
+        Row r = row_of(e, keys, env.layouts, codes, m.keys_all);
+        if (r.kind == Row::kKey)
+            as_all(r);
+        if (r.takes == Takes::kUnknown)
+            r.takes = m.takes;
+        r.saved = saved.next(e.section, e.key).value_or(std::wstring{});
+        r.started = kept ? started.next(e.section, e.key).value_or(r.saved) : r.saved;
+        m.rows.push_back(std::move(r));
     }
     // A heading with no setting under it goes.
     for (std::size_t i = m.rows.size(); i-- > 0;) {
@@ -2404,7 +3132,8 @@ void load_settings(ModRow& m, const Env& env)
 // own nor this one) and VISE's scripts (scripts\*.luau; a script whose name
 // starts with a mod's is that mod's, as phone_kit_runtime is Phone Kit's). A
 // plugin that is a mod's helper (kParts: ViceLivingLink.asi is ViceLiving's)
-// is that mod's too (3.5.3).
+// is that mod's too (3.5.3), and so is any file its modsettings.ini names as
+// one of its parts= (3.8.0).
 // Turned off: X.dll.disabled (or .off) beside them, or plugins\.disabled\X.asi
 // and scripts\.disabled\X.luau. A mod's Phone Kit apps (scripts\phone_kit\
 // apps: an app whose app.json names a file in the mod's folder, mods\<name>\
@@ -2416,6 +3145,9 @@ void load_settings(ModRow& m, const Env& env)
 // Achievements keeps achievements\config.ini there then), in the larp folder
 // (%LOCALAPPDATA%\larp\achievements: its place without LARP_DATA_DIR), or
 // in the folder above the mods folder.
+// A folder with a modsettings.ini and no file of the mod is on the page too:
+// a mod that runs on its own, beside the game, when it names a program= (3.8.0),
+// else one whose plugin is missing.
 
 struct Places {
     std::wstring user_mods;              // the mods folder: LARP_MODS_DIR, or %LOCALAPPDATA%\larp\mods
@@ -2452,15 +3184,18 @@ struct Known {
     // match_name of a file of the mod's own with which it doesn't need that
     // one (3.5.3).
     const wchar_t* needless = nullptr;
+    // When it takes a change to its settings file, where its notes don't say
+    // (3.7.2: read in its source).
+    Takes takes = Takes::kUnknown;
 };
 
 const Known kKnown[] = {
     {L"achievements", "Achievements", "Achievements to unlock, with a toast for each and a list of them all.",
      "Its list has these settings too: open the list, then Settings.", "github.com/Sumo1433/SumoNoir-Achievements",
-     nullptr},
+     nullptr, nullptr, Takes::kAtStart},   // 3.2.1 reads config.ini once, as it starts (src/runtime.rs)
     {L"framedvi", "FramedVI",
-     "Your camera photos as the phone's wallpaper, and a lock screen with the game's time, the weather and the "
-     "phone's reminders.",
+     "Your camera photos and your own pictures as the phone's wallpaper, and a lock screen with the game's time, "
+     "the weather and the phone's reminders.",
      nullptr, "github.com/jazzuui/FramedVI", nullptr},
     {L"modmee", "ModMee", "Gives Lucia the look of another person, picked in its editor.", nullptr,
      "github.com/Modmee/modmee-character-editor", nullptr},
@@ -2805,6 +3540,8 @@ std::string update_check_version(const std::string& log)
 // 1.17's phone says 1.16 (3.5.3).
 std::string find_version(const ModRow& m, const Env& env)
 {
+    if (m.kind == kOwnProgram)
+        return env.version && m.running ? env.version(m.program) : std::string();
     if (m.files.empty())
         return {};
     const ModFile& own = m.files[0];
@@ -2953,10 +3690,21 @@ std::vector<ModFile> phone_apps(const std::wstring& path, const Places& at, cons
     return out;
 }
 
+// The first file of the mod that isn't on or off as the mod is (3.8.0): turned
+// on or off by itself, before it was the mod's part, say. Empty: all are.
+std::string odd_file(const ModRow& m)
+{
+    for (const ModFile& f : m.files) {
+        if (f.on != m.on)
+            return utf8(leaf(f.on_path));
+    }
+    return {};
+}
+
 // Whether `m` has unsaved changes: turned on or off, or its settings.
 bool toggle_changed(const ModRow& m)
 {
-    return m.want_on != m.on;
+    return m.want_on != m.on || m.mend;
 }
 
 bool changed(const ModRow& m)
@@ -2987,6 +3735,15 @@ void sort_mods(std::vector<ModRow>& mods)
         if (x != y)
             return x < y;
         return lower(from_utf8(a.name)) < lower(from_utf8(b.name));
+    });
+}
+
+// Whether a modsettings.ini says when its keys count (live=, in its [mod]).
+bool says_live(const std::string& info)
+{
+    const IniFile ini = read_ini(info);
+    return std::any_of(ini.entries.begin(), ini.entries.end(), [](const Entry& e) {
+        return same_word(e.section, L"mod") && same_word(e.key, L"live") && !e.value.empty();
     });
 }
 
@@ -3087,6 +3844,8 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         m.note = k && k->note ? k->note : "";
         m.link = k && k->link ? k->link : "";
         m.needs = k && k->needs ? k->needs : "";
+        m.takes = k ? k->takes : Takes::kUnknown;
+        m.watched = f.kind == kViseScript && scripts_run;
         m.on = m.want_on = f.file.on;
         m.turned = listed(at.turned, lower(f.file.on_path));
         const bool loaded = f.kind != kViseScript && env.loaded && env.loaded(f.file.on_path);
@@ -3109,11 +3868,77 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         m.file = settings_file(f.file.on_path, at, env);
         return m;
     };
-    std::vector<Found> parts;   // plugins that are a mod's helpers
+    // What the folders of the mods folder with a modsettings.ini say of their mods.
+    struct Told {
+        std::wstring folder;   // the folder
+        std::wstring key;      // its name to match by
+        std::string bytes;     // its modsettings.ini
+        ModInfo info;
+        Pairs lines;           // its lines, for what this page alone reads: parts=, needs=, program= (3.8.0)
+    };
+    std::vector<Told> told;
+    if (!at.user_mods.empty() && env.list) {
+        for (const auto& [name, is_folder] : env.list(at.user_mods)) {
+            if (!is_folder)
+                continue;
+            const std::wstring folder = at.user_mods + L"\\" + name;
+            if (const auto bytes = env.read(folder + L"\\modsettings.ini"))
+                told.push_back({folder, match_name(name), *bytes, read_mod_info(*bytes), read_pairs(*bytes)});
+        }
+    }
+    // What parts= says: whether the mod `t` tells of names the file `f` there.
+    const auto names_it = [](const Told& t, const Found& f) {
+        const auto parts = split_list(lookup(t.lines, L"parts"));
+        return std::any_of(parts.begin(), parts.end(),
+                           [&](const std::wstring& part) { return lower(leaf(part)) == lower(f.name); });
+    };
+    // That mod's own file: the first with its name that isn't one of its parts
+    // (X.dll with parts=X.asi), else the first with its name.
+    const auto own_file = [&](const Told& t) {
+        const std::wstring other = match_name(from_utf8(t.info.name));
+        const Found* own = nullptr;
+        for (const Found& f : found) {
+            const std::wstring key = match_name(stem_of(f.name));
+            if (key != t.key && key != other)
+                continue;
+            if (!names_it(t, f))
+                return &f;
+            if (!own)
+                own = &f;
+        }
+        return own;
+    };
+    // The key of the mod `f` (one of `found`) is a part of: a helper the page
+    // knows, or named by the parts= of one mod there. A file two mods name stays
+    // a mod of its own: turned off with the one, the other would be without it.
+    const auto owners = [&](const Found& f) {
+        std::vector<std::wstring> keys;
+        if (const wchar_t* owner = f.kind == kVisePlugin ? part_of(match_name(stem_of(f.name))) : nullptr) {
+            keys.push_back(owner);
+            return keys;
+        }
+        std::vector<const Found*> mods_of;
+        for (const Told& t : told) {
+            const Found* own = names_it(t, f) ? own_file(t) : nullptr;
+            if (own && own != &f && std::find(mods_of.begin(), mods_of.end(), own) == mods_of.end())
+                mods_of.push_back(own);
+        }
+        if (mods_of.size() == 1)
+            keys.push_back(match_name(stem_of(mods_of[0]->name)));
+        return keys;
+    };
+    struct Part {
+        Found file;
+        std::vector<std::wstring> keys;   // the key of the mod it is a part of
+    };
+    std::vector<Part> parts, late;
+    std::vector<std::wstring> joined;     // the names to match by of the files that are a mod's parts
     for (const Found& f : found) {
-        if (f.kind == kVisePlugin && part_of(match_name(stem_of(f.name))))
-            parts.push_back(f);
-        else if (f.kind != kViseScript)
+        if (f.kind == kViseScript)
+            continue;
+        if (auto keys = owners(f); !keys.empty())
+            parts.push_back({f, std::move(keys)});
+        else
             mods.push_back(make(f));
     }
     // The mod another file is part of. One turned on before one turned off: a
@@ -3123,36 +3948,67 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         const auto on = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) { return m.on && its(m); });
         return on != mods.end() ? on : std::find_if(mods.begin(), mods.end(), its);
     };
-    // A helper plugin is its mod's; without that mod it is one of its own.
-    for (const Found& f : parts) {
-        const std::wstring key = part_of(match_name(stem_of(f.name)));
-        const auto owner = owner_of([&](const ModRow& m) { return m.key == key; });
-        if (owner == mods.end()) {
-            mods.push_back(make(f));
-            continue;
-        }
+    // Puts a part with its mod. False: that mod isn't there (yet).
+    const auto join = [&](const Part& part) {
+        const Found& f = part.file;
+        const auto owner = owner_of([&](const ModRow& m) { return listed(part.keys, m.key); });
+        if (owner == mods.end())
+            return false;
         owner->files.push_back(f.file);
+        joined.push_back(match_name(stem_of(f.name)));
+        if (f.kind != kViseScript)
+            owner->watched = false;   // a script with a plugin: the game starts again for it
         // VISE didn't load the helper of a mod that runs: the mod says why.
-        if (owner->running && owner->on && f.file.on && owner->why.empty() && env.loaded && !env.loaded(f.file.on_path)) {
+        if (f.kind == kVisePlugin && owner->running && owner->on && f.file.on && owner->why.empty() && env.loaded &&
+            !env.loaded(f.file.on_path)) {
             if (const std::string why = plugin_reason(at.vise_log, f.name); !why.empty())
                 owner->why = utf8(f.name) + ": " + why;
         }
+        return true;
+    };
+    // A helper plugin is its mod's; without that mod it is one of its own. (A
+    // script's helper waits until the scripts have their rows.)
+    for (const Part& part : parts) {
+        if (join(part))
+            continue;
+        const bool a_script = std::any_of(found.begin(), found.end(), [&](const Found& f) {
+            return f.kind == kViseScript && listed(part.keys, match_name(stem_of(f.name)));
+        });
+        if (a_script)
+            late.push_back(part);
+        else
+            mods.push_back(make(part.file));
     }
     // Scripts, shortest names first: street_scene_settings joins street_scene.
     std::vector<Found> scripts;
     for (const Found& f : found) {
-        if (f.kind == kViseScript)
+        if (f.kind != kViseScript)
+            continue;
+        if (auto keys = owners(f); !keys.empty())
+            late.push_back({f, std::move(keys)});
+        else
             scripts.push_back(f);
     }
     std::stable_sort(scripts.begin(), scripts.end(),
                      [](const Found& a, const Found& b) { return stem_of(a.name).size() < stem_of(b.name).size(); });
-    for (const Found& f : scripts) {
+    const auto add_script = [&](const Found& f) {
         const std::wstring key = match_name(stem_of(f.name));
         const auto owner = owner_of([&](const ModRow& m) { return m.key.size() >= 4 && starts_with(key, m.key); });
         if (owner != mods.end())
             owner->files.push_back(f.file);
         else
             mods.push_back(make(f));
+    };
+    for (const Found& f : scripts)
+        add_script(f);
+    // What a mod names as its parts and had no row to join until now (3.8.0).
+    for (const Part& part : late) {
+        if (join(part))
+            continue;
+        if (part.file.kind == kViseScript)
+            add_script(part.file);
+        else
+            mods.push_back(make(part.file));
     }
     // A mod that has with it what it needed another one for (3.5.3).
     for (ModRow& m : mods) {
@@ -3185,64 +4041,89 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         }
     }
     // A folder of the mods folder with a modsettings.ini: that mod's keys.
-    if (!at.user_mods.empty() && env.list) {
-        for (const auto& [name, is_folder] : env.list(at.user_mods)) {
-            if (!is_folder)
-                continue;
-            const std::wstring folder = at.user_mods + L"\\" + name;
-            const auto bytes = env.read(folder + L"\\modsettings.ini");
-            if (!bytes)
-                continue;
-            const ModInfo info = read_mod_info(*bytes);
-            const std::wstring key = match_name(name), info_key = match_name(from_utf8(info.name));
-            auto it = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) {
-                return m.key == key || (!info_key.empty() && m.key == info_key);
-            });
-            if (it == mods.end()) {
-                ModRow m;
-                m.key = key;
-                m.name = utf8(name);
-                m.running = false;
-                m.state = "Its plugin wasn't found";
-                if (const Known* k = known(key)) {
-                    m.name = k->name;
-                    m.link = k->link ? k->link : "";
-                }
-                mods.push_back(std::move(m));
-                it = mods.end() - 1;
+    for (const Told& t : told) {
+        const ModInfo& info = t.info;
+        const std::wstring info_key = match_name(from_utf8(info.name));
+        auto it = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) {
+            return m.key == t.key || (!info_key.empty() && m.key == info_key);
+        });
+        if (it == mods.end()) {
+            if (listed(joined, t.key) || (!info_key.empty() && listed(joined, info_key)))
+                continue;   // a mod's part with a folder of its own: it is on its mod's row
+            ModRow m;
+            m.key = t.key;
+            m.name = utf8(leaf(t.folder));
+            m.running = false;
+            m.state = "Its plugin wasn't found";
+            if (const Known* k = known(t.key)) {
+                m.name = k->name;
+                m.link = k->link ? k->link : "";
             }
-            ModRow& m = *it;
-            m.folder = folder;
-            if (!info.name.empty())
-                m.name = info.name;
-            if (!info.version.empty())
-                m.version = info.version;
-            if (!info.about.empty())
-                m.about = info.about;
-            if (const std::string page = github_page(info.link); !page.empty())
-                m.link = page;
-            m.live = info.live;
-            if (!info.file.empty()) {
-                m.file = is_full_path(info.file) ? info.file : folder + L"\\" + info.file;
-                m.declared = info.keys;
-            } else if (!info.keys.empty()) {
-                m.problem = "Its modsettings.ini names no settings file, so its keys can't be set here.";
+            if (const std::wstring program = lookup(t.lines, L"program"); !program.empty()) {
+                // It runs on its own, beside the game (3.8.0): no file of it is
+                // here, so there is nothing to turn on or off.
+                m.kind = kOwnProgram;
+                m.program = is_full_path(program) ? program : t.folder + L"\\" + program;
+                m.running = env.size && env.size(m.program) > 0;
+                m.state = m.running ? "Runs on its own, not in this game" : "Its program wasn't found";
             }
+            mods.push_back(std::move(m));
+            it = mods.end() - 1;
+        }
+        ModRow& m = *it;
+        m.folder = t.folder;
+        if (!info.name.empty())
+            m.name = info.name;
+        if (!info.version.empty())
+            m.version = info.version;
+        if (!info.about.empty())
+            m.about = info.about;
+        if (const std::string page = github_page(info.link); !page.empty())
+            m.link = page;
+        if (const std::string needs = utf8(lookup(t.lines, L"needs")); !needs.empty())
+            m.needs = needs;
+        m.codes = key_codes(lookup(t.lines, L"keys"));
+        m.keys_all = any_keys(lookup(t.lines, L"keys"));
+        m.keys_refused = split_list(lookup(t.lines, L"keys_refused"));
+        m.keys_needed = split_list(lookup(t.lines, L"keys_needed"));
+        const std::wstring shared = lookup(t.lines, L"keys_shared");
+        m.keys_shared = !shared.empty() && !is_off_value(shared);
+        m.keys_take = !says_live(t.bytes) ? Takes::kUnknown : info.live ? Takes::kAtOnce : Takes::kAtStart;
+        if (!info.file.empty()) {
+            m.file = is_full_path(info.file) ? info.file : t.folder + L"\\" + info.file;
+            m.declared = info.keys;
+        } else if (!info.keys.empty()) {
+            m.problem = "Its modsettings.ini names no settings file, so its keys can't be set here.";
         }
     }
     for (ModRow& m : mods) {
+        if (const std::string odd = odd_file(m); !odd.empty()) {
+            if (m.on && m.running)
+                m.state = "Running, without " + odd;
+            else if (!m.on && !m.running)
+                m.state = "Off, but not " + odd;
+        }
         if (m.version.empty())
             m.version = find_version(m, env);
         if (m.problem.empty())
             load_settings(m, env);
+        // A program's own file is for it to make: how it names its keys isn't
+        // known before.
+        if (m.kind == kOwnProgram && !m.disk)
+            m.rows.clear();
         if (has_rows(m) || !m.problem.empty())
             continue;
+        const std::string file = utf8(leaf(m.file));
         if (!m.note.empty())
             m.problem = m.note;
         else if (m.file.empty())
             m.problem = "It has no settings file the page can find.";
+        else if (!m.disk && m.kind == kOwnProgram && m.running)
+            m.problem = "Its settings file, " + file + ", isn't there yet: " + m.name + " makes it.";
+        else if (!m.disk)
+            m.problem = "Its settings file, " + file + ", wasn't found.";
         else
-            m.problem = "Its settings file, " + utf8(leaf(m.file)) + ", has no settings in it.";
+            m.problem = "Its settings file, " + file + ", has no settings in it.";
     }
     sort_mods(mods);
     return mods;
@@ -3276,9 +4157,14 @@ std::string shown(const Row& r, const std::vector<HKL>& layouts)
 {
     switch (r.kind) {
     case Row::kKey:
-        if (r.vk)
-            return r.held ? combo_cap(r.vk, r.held, layouts) : r.declared ? key_name(r.text, r.vk) : key_cap(r.vk, layouts);
-        return trim(r.text).empty() ? std::string("None") : utf8(trim(r.text));
+        if (r.style.all)
+            return r.vk ? any_key_cap(r.vk, layouts) : says_no_key(r.text) ? std::string("None") : utf8(trim(r.text));
+        if (r.vk) {
+            return r.held                           ? combo_cap(r.vk, r.held, layouts)
+                   : r.declared && !r.style.codes ? key_name(r.text, r.vk)
+                                                  : key_cap(r.vk, layouts);
+        }
+        return trim(r.text).empty() || (r.style.codes && trim(r.text) == L"0") ? std::string("None") : utf8(trim(r.text));
     case Row::kChoice:
         if (is_toggle(r))
             return trim(r.text) == L"1" ? "On" : trim(r.text) == L"0" ? "Off" : utf8(trim(r.text));
@@ -3303,22 +4189,6 @@ std::string and_list(const std::vector<std::string>& items)
         out += items[i];
     }
     return out;
-}
-
-// When the mod takes its changed settings once they are saved.
-std::string takes_text(const ModRow& m)
-{
-    const bool keys_only = !m.rows.empty() && std::all_of(m.rows.begin(), m.rows.end(), [](const Row& r) {
-        return r.kind != Row::kChoice && r.kind != Row::kNumber && r.kind != Row::kText &&
-               !(r.kind == Row::kKey && !r.declared);
-    });
-    const Takes takes = keys_only ? (m.live ? Takes::kAtOnce : Takes::kAtStart) : m.takes;
-    switch (takes) {
-    case Takes::kAtOnce: return m.name + " takes changes as soon as they are saved.";
-    case Takes::kAtStart: return m.name + " takes changes when the game starts again.";
-    case Takes::kOnResume: return m.name + " takes changes when you're back in the game.";
-    default: return m.name + " may take changes only when the game starts again.";
-    }
 }
 
 // Keeps a copy of a mod's settings file as it was before the page first
@@ -3400,6 +4270,46 @@ bool street_save(ModRow& m, const std::vector<std::pair<int, std::wstring>>& val
     return true;
 }
 
+// `text` (`m`'s settings file) with an empty line for each of `changes` it has
+// none for, after its last line with a key of modsettings.ini: where the file
+// ends with another [section] than theirs. (set_lines puts such a line at the
+// end, where a mod may look for its keys in vain; 3.8.0.)
+std::string beside_the_others(const std::string& text, const ModRow& m, const std::vector<Change>& changes)
+{
+    std::vector<std::wstring> there;       // the settings it has, lower case
+    std::wstring section, of_keys;
+    std::size_t after = std::string::npos;  // behind the last of these keys' lines
+    for (std::size_t start = starts_with_bom(text) ? 3 : 0; start < text.size();) {
+        auto end = text.find('\n', start);
+        end = end == std::string::npos ? text.size() : end + 1;
+        const std::wstring line = trim(line_text(text.substr(start, end - start)));
+        start = end;
+        if (line.empty() || line[0] == L';' || line[0] == L'#')
+            continue;
+        if (line[0] == L'[') {
+            section = lower(section_name(line));
+            continue;
+        }
+        const auto eq = line.find(L'=');
+        if (eq == std::wstring::npos || eq == 0)
+            continue;
+        there.push_back(lower(trim(line.substr(0, eq))));
+        if (std::any_of(m.declared.begin(), m.declared.end(),
+                        [&](const KeyInfo& k) { return same_word(from_utf8(k.id), there.back()); })) {
+            after = end;
+            of_keys = section;
+        }
+    }
+    if (after == std::string::npos || of_keys == section)
+        return text;
+    std::string added;
+    for (const Change& c : changes) {
+        if (!listed(there, lower(trim(from_utf8(c.id)))))
+            added += c.id + "=" + (text.find("\r\n") != std::string::npos ? "\r\n" : "\n");
+    }
+    return text.substr(0, after) + added + text.substr(after);
+}
+
 // New values for rows of `m`, in its settings file as the page keeps it: a
 // key of modsettings.ini by set_lines, any other setting in its own line.
 // False: `error` says why not.
@@ -3430,7 +4340,7 @@ bool save_rows(ModRow& m, const std::vector<std::pair<int, std::wstring>>& value
         text = *changed_text;
     }
     if (!declared.empty())
-        text = set_lines(text, declared);
+        text = set_lines(beside_the_others(text, m, declared), declared);
     m.draft = text;
     for (const auto& [index, value] : values) {
         Row& r = m.rows[static_cast<std::size_t>(index)];
@@ -3440,10 +4350,61 @@ bool save_rows(ModRow& m, const std::vector<std::pair<int, std::wstring>>& value
     return true;
 }
 
+// What of `held` (VISE_KEY_MOD_*) can be held with key row `r`'s key.
+uint32_t held_for(const Row& r, uint32_t held)
+{
+    if (r.style.codes)
+        return held_by_code(held, r.style.codes);
+    return r.style.combos && !r.declared ? held : 0u;
+}
+
+// Those by name: "Ctrl, Shift or Alt"; empty: none.
+std::string held_words(const Row& r)
+{
+    std::vector<std::string> names;
+    for (const auto& [mod, name] : {std::pair<uint32_t, const char*>{VISE_KEY_MOD_CTRL, "Ctrl"},
+                                    std::pair<uint32_t, const char*>{VISE_KEY_MOD_SHIFT, "Shift"},
+                                    std::pair<uint32_t, const char*>{VISE_KEY_MOD_ALT, "Alt"}}) {
+        if (held_for(r, mod))
+            names.push_back(name);
+    }
+    std::string out;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        out += (i == 0 ? "" : i + 1 == names.size() ? " or " : ", ") + names[i];
+    return out;
+}
+
+// Whether `a` and `b` are one key for key row `r` (kept as numbers, a digit and
+// its number pad key are two; 3.8.0).
+bool one_key(const Row& r, uint32_t a, uint32_t b)
+{
+    return r.style.all ? same_any_key(a, b) : r.style.codes ? a != 0 && a == b : same_key(a, b);
+}
+
+// How a key of key row `r` is named, with what is held with it.
+std::string cap_for(const Row& r, uint32_t vk, uint32_t held, const std::vector<HKL>& layouts)
+{
+    return r.style.all ? any_key_cap(vk, layouts) : combo_cap(vk, held, layouts);
+}
+
+// Whether key row `r` can't take `vk` (with `held`), as its mod says.
+bool refuses(const Row& r, uint32_t vk, uint32_t held)
+{
+    return std::any_of(r.refuse.begin(), r.refuse.end(),
+                       [&](const auto& k) { return one_key(r, k.first, vk) && k.second == held; });
+}
+
 // The way `vk` (with `held`) is written for key row `r`; empty: it can't be,
 // and `why` says why.
 std::wstring key_for(const Row& r, uint32_t vk, uint32_t held, const Env& env, std::string& why)
 {
+    if (r.style.all) {
+        // Any key (3.9.0), VODKA's and VISE's own too: the page says so once it is taken (does_too).
+        const std::wstring word = any_key_word(vk);
+        if (word.empty())
+            why = any_key_cap(vk, env.layouts) + " can't be a key here.";
+        return word;
+    }
     const std::string cap = key_cap(vk, env.layouts);
     if (const std::string v = vodka_key(vk, env.layouts); !v.empty()) {
         why = v;
@@ -3457,11 +4418,14 @@ std::wstring key_for(const Row& r, uint32_t vk, uint32_t held, const Env& env, s
         }
     }
     const std::wstring ours = key_text(vk, env.layouts);
-    if (ours.empty()) {
+    const bool by_code = r.style.codes.on;   // (3.8.0)
+    if (ours.empty() && !(by_code && r.declared && vk == r.default_vk && held == r.default_held)) {
         const std::string game = controls_of(env.controls, vk);
         why = game.empty() ? cap + " can't be a mod's key." : cap + " is the game's " + game + " under VODKA.";
         return {};
     }
+    if (by_code)
+        return code_text(vk, held, r.style.codes);
     if (r.declared)
         return ours;
     const KeyStyle& s = r.style;
@@ -3510,12 +4474,40 @@ std::wstring key_for(const Row& r, uint32_t vk, uint32_t held, const Env& env, s
     return name;
 }
 
+// What a settings file has for a key row without a key.
+std::wstring no_key(const Row& r)
+{
+    return r.style.all ? kNoKeyWord : r.style.codes ? L"0" : L"";
+}
+
+// Whether key row `r` has none.
+bool keyless(const Row& r)
+{
+    return !r.vk && (r.style.all ? says_no_key(r.text) : trim(r.text) == no_key(r));
+}
+
+// What else a key does whatever mod has the game's keys (3.9.0): VODKA's
+// first-person view, performance panel and settings, and VISE's own keys.
+std::string does_too(uint32_t vk, const Env& env)
+{
+    if (vk == VK_F7 || vk == VK_F9 || vk == VK_F10)
+        return " VODKA uses it too.";
+    for (const auto& [key, what] : env.vise_keys) {
+        if (key == vk)
+            return " It " + what + " too.";
+    }
+    return vk == VK_INSERT ? " It opens VISE's menu too." : "";
+}
+
 // Other mods with the key `vk` (and `held`): " ModMee uses it too (Editor key)."
+// (Not one that runs on its own: it isn't in this game.)
 std::string others_with(const Page& page, const ModRow& m, uint32_t vk, uint32_t held)
 {
     std::string out;
+    if (m.kind == kOwnProgram)
+        return out;
     for (const ModRow& o : page.mods) {
-        if (&o == &m || o.key == m.key || !o.want_on)
+        if (&o == &m || o.key == m.key || !o.want_on || o.kind == kOwnProgram)
             continue;
         for (const Row& r : o.rows) {
             if (r.kind == Row::kKey && same_key(r.vk, vk) && r.held == held) {
@@ -3527,39 +4519,83 @@ std::string others_with(const Page& page, const ModRow& m, uint32_t vk, uint32_t
     return out;
 }
 
+// The mod's own settings (by their labels) with that key as well, where one key
+// may do several things (3.8.0): "Paint uses it too."
+std::string use_it_too(const std::vector<std::string>& labels)
+{
+    if (labels.size() < 2)
+        return labels.empty() ? std::string() : " " + labels[0] + " uses it too.";
+    return " " + labels[0] + (labels.size() == 2 ? " and " : ", ") + labels[1] +
+           (labels.size() == 2 ? std::string() : " and " + std::to_string(labels.size() - 2) + " more") + " use it too.";
+}
+
+// The heading row `index` of `m` stands under; -1: none.
+int heading_of(const ModRow& m, int index)
+{
+    while (index >= 0 && m.rows[static_cast<std::size_t>(index)].kind != Row::kHeading)
+        --index;
+    return index;
+}
+
 // Sets key row `index` of `m` to `vk` (with `held`). False: refused (the
 // page says why and still waits for a key).
 bool bind(Page& page, ModRow& m, int index, uint32_t vk, uint32_t held, Env& env)
 {
     Row& k = m.rows[static_cast<std::size_t>(index)];
-    if (!k.style.combos || k.declared)
-        held = 0;
-    const std::string cap = held ? combo_cap(vk, held, env.layouts) : key_cap(vk, env.layouts);
+    held = held_for(k, held);
+    const std::string cap = cap_for(k, vk, held, env.layouts);
     std::string why;
     const std::wstring text = key_for(k, vk, held, env, why);
     if (text.empty()) {
         say(page, why + " Pick another key.", kWarn);
         return false;
     }
-    if (std::any_of(k.refuse.begin(), k.refuse.end(), [&](uint32_t r) { return same_key(r, vk); })) {
+    if (k.style.codes && held == (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_SHIFT | VISE_KEY_MOD_ALT)) {
+        say(page, "Three keys together at most. Pick another key.", kWarn);
+        return false;
+    }
+    if (refuses(k, vk, held)) {
         say(page, m.name + " can't use " + cap + " for " + k.label + ". Pick another key.", kWarn);
         return false;
     }
-    if (same_key(k.vk, vk) && k.held == held) {
+    // (Left Shift isn't Shift: the setting can be widened to both, 3.9.0.)
+    if ((k.style.all ? k.vk == vk : one_key(k, k.vk, vk)) && k.held == held) {
         say(page, k.label + " is " + cap + " already.", kPlain);
         return true;
     }
-    // A key another of the mod's keys has: that one takes this one's key.
+    // A key another of the mod's keys has: that one takes this one's key. Where
+    // one key may do several things (keys_shared=), both have it.
     int other = -1;
+    std::vector<std::string> also, elsewhere;   // (those under its own heading first: they are what it is mixed up with)
     for (std::size_t j = 0; j < m.rows.size(); ++j) {
         const Row& o = m.rows[j];
-        if (static_cast<int>(j) != index && o.kind == Row::kKey && o.declared == k.declared && same_key(o.vk, vk) &&
-            o.held == held) {
+        // (By their number codes modsettings.ini's keys and the file's others
+        // are written alike, 3.8.0; where one key may do several things the
+        // other's isn't written at all.)
+        if (static_cast<int>(j) != index && o.kind == Row::kKey &&
+            (m.keys_shared || o.declared == k.declared || k.style.codes) &&
+            one_key(k, o.vk, vk) && o.held == held) {
+            if (m.keys_shared) {
+                (heading_of(m, static_cast<int>(j)) == heading_of(m, index) ? also : elsewhere).push_back(o.label);
+                continue;
+            }
             other = static_cast<int>(j);
             break;
         }
     }
+    also.insert(also.end(), elsewhere.begin(), elsewhere.end());
     const uint32_t old_vk = k.vk, old_held = k.held;
+    if (other >= 0) {
+        const Row& o = m.rows[static_cast<std::size_t>(other)];
+        const std::string why_not = !old_vk ? (o.needed ? " can't be without a key." : "")
+                                    : refuses(o, old_vk, old_held)
+                                        ? " can't use " + cap_for(o, old_vk, old_held, env.layouts) + " in its place."
+                                        : "";
+        if (!why_not.empty()) {
+            say(page, cap + " is taken: " + o.label + why_not + " Pick another key.", kWarn);
+            return false;
+        }
+    }
     std::wstring old_text = k.text;
     if (other >= 0 && old_vk) {
         std::string unused;
@@ -3569,7 +4605,7 @@ bool bind(Page& page, ModRow& m, int index, uint32_t vk, uint32_t held, Env& env
     }
     std::vector<std::pair<int, std::wstring>> values{{index, text}};
     if (other >= 0)
-        values.emplace_back(other, old_vk ? old_text : std::wstring{});
+        values.emplace_back(other, old_vk ? old_text : no_key(m.rows[static_cast<std::size_t>(other)]));
     std::string error;
     if (!save_rows(m, values, error)) {
         say(page, "Couldn't change " + utf8(leaf(m.file)) + ": " + error + ".", kWarn);
@@ -3585,7 +4621,11 @@ bool bind(Page& page, ModRow& m, int index, uint32_t vk, uint32_t held, Env& env
         o.held = old_held;
         message += old_vk ? " " + o.label + " took " + shown(o, env.layouts) + "." : " " + o.label + " has no key now.";
     }
-    if (const std::string game = controls_of(env.controls, vk); !game.empty() && !held && !now.alone)
+    message += use_it_too(also);
+    if (now.style.all)
+        message += does_too(vk, env);   // (VODKA makes nothing of the keys once such a mod runs)
+    else if (const std::string game = controls_of(env.controls, vk);
+             !game.empty() && !held && !now.alone && m.kind != kOwnProgram)
         message += " The game also uses " + key_cap(vk, env.layouts) + " for " + game + " under VODKA.";
     message += others_with(page, m, vk, held);
     say(page, message, kGood);
@@ -3595,14 +4635,18 @@ bool bind(Page& page, ModRow& m, int index, uint32_t vk, uint32_t held, Env& env
 void give_default(Page& page, ModRow& m, int index, Env& env)
 {
     Row& k = m.rows[static_cast<std::size_t>(index)];
-    if (k.declared && trim(k.default_text).empty()) {
+    if (k.declared && !k.default_known) {
+        say(page, k.label + " has no default here.", kPlain);
+        return;
+    }
+    if (k.declared && trim(k.default_text) == no_key(k)) {
         // modsettings.ini's default= is empty: the key is none by default, so
         // Default takes the row's key away, as Restore default keys does (3.1.2).
-        if (!k.vk && trim(k.text).empty()) {
+        if (keyless(k)) {
             say(page, k.label + " already has its default: no key.", kPlain);
             return;
         }
-        const std::vector<std::pair<int, std::wstring>> values{{index, std::wstring{}}};
+        const std::vector<std::pair<int, std::wstring>> values{{index, no_key(k)}};
         std::string error;
         if (!save_rows(m, values, error)) {
             say(page, "Couldn't change " + utf8(leaf(m.file)) + ": " + error + ".", kWarn);
@@ -3617,32 +4661,122 @@ void give_default(Page& page, ModRow& m, int index, Env& env)
         say(page, k.label + " has no default here.", kPlain);
         return;
     }
-    if (k.vk == k.default_vk) {
-        say(page, k.label + " has its default, " + key_name(k.default_text, k.default_vk) + ", already.", kPlain);
+    if (k.vk == k.default_vk && k.held == k.default_held) {
+        say(page, k.label + " has its default, " + k.default_cap + ", already.", kPlain);
         return;
     }
-    bind(page, m, index, k.default_vk, 0, env);
+    bind(page, m, index, k.default_vk, k.default_held, env);
 }
 
+// Whether key row `r`'s file has a way to say that there is no key, as its mod's
+// notes tell (3.9.0): not where the page only takes the file's numbers for codes.
+bool says_none(const Row& r)
+{
+    return r.kind == Row::kKey && (r.style.all || (r.style.codes && r.style.codes.told));
+}
+
+// Whether key row `r` can go without a key at a press of Delete (3.9.0): its
+// file has a way to say so, and its mod can do without.
+bool can_clear(const Row& r)
+{
+    return says_none(r) && !r.needed;
+}
+
+// Takes key row `index`'s key away.
+void clear_key(Page& page, ModRow& m, int index)
+{
+    Row& k = m.rows[static_cast<std::size_t>(index)];
+    if (!says_none(k))
+        return;
+    if (k.needed || keyless(k)) {
+        say(page, k.label + (k.needed ? " can't be without a key." : " has no key already."), kPlain);
+        return;
+    }
+    std::string error;
+    if (!save_rows(m, {{index, no_key(k)}}, error)) {
+        say(page, "Couldn't change " + utf8(leaf(m.file)) + ": " + error + ".", kWarn);
+        return;
+    }
+    Row& now = m.rows[static_cast<std::size_t>(index)];
+    now.vk = 0;
+    now.held = 0;
+    say(page, now.label + " has no key now.", kGood);
+}
+
+// Every key modsettings.ini has a default for gets it. Another key setting
+// that has one of these keys now takes the one that key's setting had, and if
+// that is a default too, the one before that: no two end up with the same key.
+// A setting that can't be without a key keeps it, if there is none to take.
+// Where one key may do several things (keys_shared=) the others stay as they are.
 void restore_defaults(Page& page, ModRow& m)
 {
+    const std::size_t n = m.rows.size();
+    std::vector<std::pair<uint32_t, uint32_t>> was(n);   // each key with what is held with it
+    std::vector<bool> back(n, false);                    // gets its default
+    for (std::size_t i = 0; i < n; ++i) {
+        const Row& r = m.rows[i];
+        if (r.kind != Row::kKey)
+            continue;
+        was[i] = {r.vk, r.held};
+        back[i] = r.declared && r.default_known;
+    }
+    auto keys = was;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (back[i])
+            keys[i] = {m.rows[i].default_vk, m.rows[i].default_held};
+    }
+    std::string all_but;
+    for (std::size_t j = 0; j < n && !m.keys_shared; ++j) {
+        const Row& o = m.rows[j];
+        // (A key only the settings file has is written the way its notes say:
+        // left alone, but among numbers, which are all written alike.)
+        if (o.kind != Row::kKey || back[j] || !(o.declared || o.style.codes))
+            continue;
+        for (std::size_t step = 0; step < n && keys[j].first; ++step) {
+            std::size_t i = 0;
+            while (i < n && !(back[i] && one_key(o, keys[i].first, keys[j].first) && keys[i].second == keys[j].second))
+                ++i;
+            if (i == n)
+                break;
+            if (!was[i].first && o.needed) {
+                all_but = ", all but " + m.rows[i].label + ": " + o.label + " can't be without " +
+                          cap_for(o, keys[j].first, keys[j].second, page.layouts);
+                back[i] = false;
+                keys[i] = was[i];
+                break;
+            }
+            keys[j] = was[i];
+        }
+    }
     std::vector<std::pair<int, std::wstring>> values;
-    for (std::size_t i = 0; i < m.rows.size(); ++i) {
-        if (m.rows[i].declared)
+    for (std::size_t i = 0; i < n; ++i) {
+        if (back[i])
             values.emplace_back(static_cast<int>(i), m.rows[i].default_text);
+    }
+    const std::size_t count = values.size();
+    for (std::size_t j = 0; j < n; ++j) {
+        const Row& o = m.rows[j];
+        if (o.kind == Row::kKey && !back[j] && keys[j] != was[j])
+            values.emplace_back(static_cast<int>(j), !keys[j].first  ? no_key(o)
+                                                     : o.style.all   ? any_key_word(keys[j].first)
+                                                     : o.style.codes ? code_text(keys[j].first, keys[j].second, o.style.codes)
+                                                                     : key_text(keys[j].first, page.layouts));
     }
     std::string error;
     if (!save_rows(m, values, error)) {
         say(page, "Couldn't change " + utf8(leaf(m.file)) + ": " + error + ".", kWarn);
         return;
     }
-    for (Row& r : m.rows) {
-        if (r.declared) {
-            r.vk = r.default_vk;
-            r.held = 0;
-        }
+    for (const auto& [index, value] : values) {
+        Row& r = m.rows[static_cast<std::size_t>(index)];
+        r.vk = keys[static_cast<std::size_t>(index)].first;
+        r.held = keys[static_cast<std::size_t>(index)].second;
     }
-    say(page, "All " + std::to_string(values.size()) + " keys of " + m.name + " are back to their defaults.", kGood);
+    say(page,
+        !all_but.empty() ? "The keys of " + m.name + " are back to their defaults" + all_but + "."
+        : count == 1     ? "The key of " + m.name + " is back to its default."
+                         : "All " + std::to_string(count) + " keys of " + m.name + " are back to their defaults.",
+        kGood);
 }
 
 int first_row(const ModRow& m)
@@ -3675,6 +4809,139 @@ int next_row(const ModRow& m, int from, int dir)
     return from;
 }
 
+// ------------------------------------------- a mod's own page (3.10.0) ----
+
+// The settings the page's list shows: from row `from` on, before row `to`. All
+// of the mod's; on a mod's own page those of one tab, the highlight's.
+struct Span {
+    int from = 0, to = 0;
+};
+
+bool in_span(const Span& s, int row)
+{
+    return row >= s.from && row < s.to;
+}
+
+Span shown_span(const Page& page, const ModRow& m)
+{
+    Span s{0, static_cast<int>(m.rows.size())};
+    for (int i = 0; page.alone && i < s.to; ++i) {
+        if (m.rows[static_cast<std::size_t>(i)].kind != Row::kHeading)
+            continue;
+        if (i > page.row)
+            s.to = i;
+        else
+            s.from = i + 1;
+    }
+    return s;
+}
+
+// The next one of these up (-1) or down (+1) that can be highlighted, round
+// their ends.
+int next_shown(const ModRow& m, const Span& s, int from, int dir)
+{
+    const int n = s.to - s.from;
+    for (int step = 1; step <= n; ++step) {
+        const int i = s.from + wrap_index(from - s.from + dir * step, n);
+        if (selectable(m.rows[static_cast<std::size_t>(i)]))
+            return i;
+    }
+    return from;
+}
+
+// A tab of a mod's own page: a heading with settings under it, and the first of
+// these. Settings before the first heading have a tab as well.
+struct Part {
+    std::string name;
+    int row = 0;
+};
+
+std::vector<Part> parts_of(const ModRow& m)
+{
+    std::vector<Part> parts;
+    std::string name = "General";
+    bool taken = false;
+    for (std::size_t i = 0; i < m.rows.size(); ++i) {
+        const Row& r = m.rows[i];
+        if (r.kind == Row::kHeading) {
+            name = r.label;
+            taken = false;
+        } else if (!taken && selectable(r)) {
+            parts.push_back({name, static_cast<int>(i)});
+            taken = true;
+        }
+    }
+    return parts;
+}
+
+// The tab that has row `row`: the last one that begins at it or before.
+int part_at(const std::vector<Part>& parts, int row)
+{
+    int at = 0;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (parts[i].row <= row)
+            at = static_cast<int>(i);
+    }
+    return at;
+}
+
+void show_part(Page& page, const Part& part)
+{
+    page.row = part.row;
+    page.row_top = 0;   // (its first one once it is drawn)
+    page.row_fit = -1;
+    page.sure_row = -1;
+    page.status.clear();
+}
+
+// On a page that saves by itself a setting that changes many others asks for a
+// second press: there is no Cancel. `what`: what that press does.
+bool sure(Page& page, const std::string& what, double now)
+{
+    if (!page.alone)
+        return true;
+    const double since = now - page.sure_at;
+    const bool asked = page.sure_row == page.row && since >= 0.0 && since < 6.0;
+    if (asked && since >= 0.4) {   // (a double click is one press)
+        page.sure_row = -1;
+        return true;
+    }
+    if (!asked) {
+        page.sure_row = page.row;
+        page.sure_at = now;
+    }
+    say(page, "Press it once more: " + what, kWarn);
+    return false;
+}
+
+// The highlight on a setting there is: the rows were made anew.
+void row_in_range(Page& page, const ModRow& m)
+{
+    page.row = std::clamp(page.row, 0, std::max(0, static_cast<int>(m.rows.size()) - 1));
+    if (!m.rows.empty() && !selectable(m.rows[static_cast<std::size_t>(page.row)]))
+        page.row = next_row(m, page.row, 1);
+}
+
+// Whether two rows are the same setting (or the same thing to do). A key of
+// modsettings.ini can stand under another heading once the file has a line for it.
+bool same_row(const Row& a, const Row& b)
+{
+    return a.kind == b.kind && a.declared == b.declared && same_word(a.id, b.id) &&
+           (a.declared || same_word(a.section, b.section)) && (!a.id.empty() || a.label == b.label);
+}
+
+// The highlight on the setting it was on, `was`, after the rows were made anew.
+void row_again(Page& page, const ModRow& m, const Row& was)
+{
+    if (page.row < 0 || page.row >= static_cast<int>(m.rows.size()) ||
+        !same_row(m.rows[static_cast<std::size_t>(page.row)], was)) {
+        const auto at = std::find_if(m.rows.begin(), m.rows.end(), [&](const Row& r) { return same_row(r, was); });
+        if (at != m.rows.end())
+            page.row = static_cast<int>(at - m.rows.begin());
+    }
+    row_in_range(page, m);
+}
+
 // The mod's settings file back as it was before the page first changed it
 // while the game runs (saved with the rest).
 void undo(Page& page, ModRow& m, Env& env)
@@ -3687,10 +4954,9 @@ void undo(Page& page, ModRow& m, Env& env)
     m.draft = *copy;
     note_edit(m, "(all)", "as before the page changed it");
     build_rows(m, env);
-    page.row = std::clamp(page.row, 0, std::max(0, static_cast<int>(m.rows.size()) - 1));
-    if (!m.rows.empty() && !selectable(m.rows[static_cast<std::size_t>(page.row)]))
-        page.row = next_row(m, page.row, 1);
-    say(page, utf8(leaf(m.file)) + " is as it was before the page changed it.", kGood);
+    row_in_range(page, m);
+    say(page, page.alone ? "Everything here is as it was before the first change."
+                         : utf8(leaf(m.file)) + " is as it was before the page changed it.", kGood);
 }
 
 // A row that does something (kAction): Street Scene's Call for a Race. It is
@@ -3767,6 +5033,13 @@ const ModRow* mod_named(const Page& page, const std::string& name)
     return nullptr;
 }
 
+// When what needs no restart takes effect, once saved: the game stands still
+// while the pause menu is up, and hasn't loaded yet under the start menu.
+const char* when_it_goes_on(bool start)
+{
+    return start ? "when the game has loaded" : "when you're back in the game";
+}
+
 // Turns the mod `index` on or off (its switch: saved on the way out). It
 // moves to its group, and the highlight goes with it.
 void set_on(Page& page, int index, bool on)
@@ -3776,16 +5049,27 @@ void set_on(Page& page, int index, bool on)
     ModRow& m = page.mods[static_cast<std::size_t>(index)];
     if (m.want_on == on)
         return;
+    if (m.kind == kOwnProgram) {
+        say(page, m.name + " runs on its own: there is nothing to turn on or off here.", kPlain);
+        return;
+    }
     if (m.files.empty()) {
         say(page, m.name + " has no file here to turn " + (on ? "on" : "off") + ": " + m.state + ".", kWarn);
         return;
     }
     m.want_on = on;
+    // Turned and back: what of it isn't on or off as the mod is goes along (3.8.0).
+    m.mend = on == m.on && !odd_file(m).empty();
     std::string message;
-    if (m.want_on == m.on)
+    if (m.mend)
+        message = m.name + (on ? " turns on" : " turns off") + ", all of it, " +
+                  (m.watched ? when_it_goes_on(page.start) : "when the game restarts") + ".";
+    else if (m.want_on == m.on)
         message = m.name + (on ? " stays on." : " stays off.");
-    else if (m.kind == kViseScript)
-        message = m.name + (on ? " starts" : " stops") + " once saved, when you're back in the game.";
+    else if (m.watched)
+        message = m.name + (on ? " starts" : " stops") + " once saved, " + when_it_goes_on(page.start) + ".";
+    else if (m.running == on)
+        message = m.name + (on ? " is on again: the game still runs it." : " is off: the game isn't running it now.");
     else
         message = m.name + (on ? " turns on" : " turns off") + " when the game restarts.";
     Tone tone = kGood;
@@ -3908,6 +5192,120 @@ int change_count(const Page& page)
     return n;
 }
 
+// What a change waits for, once saved, to take effect (3.7.2).
+struct Waits {
+    bool restart = false;   // for the game to start again
+    bool maybe = false;     // that, perhaps: its mod's notes don't say
+    bool game = false;      // only for the game to go on
+    bool mod = false;       // for its mod to run: settings of a mod that is off, or isn't there
+    bool own = false;       // for its mod to start again: one that runs on its own, beside the game (3.8.0)
+};
+
+// Whether two values of a setting are the same one.
+bool same_value(const Row& r, const std::wstring& a, const std::wstring& b)
+{
+    if (same_word(trim(a), trim(b)))
+        return true;
+    return r.kind == Row::kNumber && is_number(trim(a)) && is_number(trim(b)) &&
+           _wtof(trim(a).c_str()) == _wtof(trim(b).c_str());
+}
+
+// What the changes of `m` not saved yet wait for.
+Waits waits_of(const ModRow& m)
+{
+    Waits w;
+    // VISE starts and stops a script as its file comes and goes. Anything else
+    // is loaded as the game starts: only turned back to what the game runs (or
+    // doesn't) it needs no restart.
+    if (toggle_changed(m))
+        (m.watched || (m.running == m.want_on && !m.mend) ? w.game : w.restart) = true;
+    if (!settings_changed(m))
+        return w;
+    if (m.kind == kOwnProgram) {
+        w.own = true;       // whatever its notes say: it reads them as it starts
+    } else if (m.files.empty() || !m.want_on) {
+        w.mod = true;
+    } else if (m.watched && !m.on) {
+        w.game = true;      // a script turned on reads them as it starts
+    } else if (!m.running) {
+        w.restart = true;   // the mod reads them as it starts
+    } else {
+        bool any = false;
+        for (const Row& r : m.rows) {
+            const bool setting =
+                r.kind == Row::kKey || r.kind == Row::kChoice || r.kind == Row::kNumber || r.kind == Row::kText;
+            if (!setting || r.takes == Takes::kOnResume || same_value(r, r.text, r.saved))
+                continue;
+            any = true;
+            // (Read as the game starts, and back to what it started with: the
+            // game has it.)
+            if (r.takes == Takes::kAtOnce || same_value(r, r.text, r.started))
+                w.game = true;
+            else
+                (r.takes == Takes::kAtStart ? w.restart : w.maybe) = true;
+        }
+        w.game = w.game || !any;
+    }
+    return w;
+}
+
+// What all the changes not saved yet wait for.
+Waits waits_of(const Page& page)
+{
+    Waits all;
+    for (const ModRow& m : page.mods) {
+        const Waits w = waits_of(m);
+        all.restart = all.restart || w.restart;
+        all.maybe = all.maybe || w.maybe;
+        all.game = all.game || w.game;
+        all.mod = all.mod || w.mod;
+        all.own = all.own || w.own;
+    }
+    return all;
+}
+
+// Whether the changes not saved yet need the game restarted, as the page says
+// it under the list and in the question on the way out: only when some do, and
+// which mods' when others don't.
+std::string restart_words(const Page& page)
+{
+    std::vector<std::string> need, own;
+    bool maybe = false, others = false, only_mod = true, only_own = true;
+    for (const ModRow& m : page.mods) {
+        if (!changed(m))
+            continue;
+        const Waits w = waits_of(m);
+        if (w.restart)
+            need.push_back(m.name);
+        else if (w.maybe)
+            maybe = true;
+        else
+            others = true;
+        only_mod = only_mod && w.mod && !w.game && !w.restart && !w.maybe;
+        only_own = only_own && w.own;
+        if (w.own)
+            own.push_back(m.name);
+    }
+    const bool one = change_count(page) == 1;
+    const std::string change = one ? "the change" : "the changes";
+    if (need.empty() && !maybe) {
+        if (only_own && own.size() == 1)
+            return std::string(one ? "The change takes effect" : "The changes take effect") + " the next time " + own[0] +
+                   " starts.";
+        if (only_mod)
+            return one ? "The change takes effect once the mod runs." : "The changes take effect once the mods run.";
+        return "No game restart is needed for " + change + ".";
+    }
+    if (need.empty())
+        return "A game restart may be required for " + (others ? "some of the changes" : change) + " to take effect.";
+    if (!maybe && !others)
+        return "A game restart is required for " + change + " to take effect.";
+    const std::string names = and_list(need);
+    if (maybe || names.size() > 40)   // (longer, it wouldn't fit)
+        return "A game restart is required for some of the changes to take effect.";
+    return "A game restart is required for the changes to " + names + ". The rest don't need one.";
+}
+
 // "You turned off Street Scene and vi_radio, turned on ModMee, and changed
 // the settings of Phone Wallpaper."
 std::string changes_words(const Page& page)
@@ -3937,6 +5335,40 @@ std::string changes_words(const Page& page)
     return "You " + joined + ".";
 }
 
+// A settings file found changed since the page read it, once it stands still:
+// somebody may be writing it right now.
+std::optional<std::string> settled(const Env& env, const std::wstring& path, std::optional<std::string> text)
+{
+    for (int i = 0; i < 8; ++i) {
+        Sleep(15);
+        auto again = env.read(path);
+        if (again == text)
+            break;
+        text = std::move(again);
+    }
+    return text;
+}
+
+// The mod's settings file as it is now (`now`) with what the page changed: it
+// was written by somebody else since the page read it (3.8.0: a mod that runs
+// on its own can do so at any time). What that one wrote stays.
+std::string with_changes(const ModRow& m, const std::string& now)
+{
+    std::string text = now;
+    std::vector<Change> declared;
+    for (const Row& r : m.rows) {
+        const bool setting =
+            r.kind == Row::kKey || r.kind == Row::kChoice || r.kind == Row::kNumber || r.kind == Row::kText;
+        if (!setting || r.text == r.saved)
+            continue;
+        if (r.declared)
+            declared.push_back({utf8(r.id), utf8(r.text)});
+        else if (auto changed_text = set_entry(text, r.section, r.id, r.text))
+            text = std::move(*changed_text);
+    }
+    return declared.empty() ? text : set_lines(beside_the_others(text, m, declared), declared);
+}
+
 // Saves what the page changed: settings files written (a copy of each kept
 // first, for Undo changes; Street Scene's race script told), mods' files
 // moved. False: something couldn't be done; the page says what, and that is
@@ -3947,16 +5379,21 @@ bool commit(Page& page, Env& env)
     for (ModRow& m : page.mods) {
         if (settings_changed(m)) {
             std::string error;
-            const auto now = env.read(m.file);
+            auto now = env.read(m.file);
+            if (!m.street && m.disk && now != m.disk)
+                now = settled(env, m.file, std::move(now));
             if (now)
                 keep_backup(env, m, *now);
             if (m.street)
                 CreateDirectoryW(parent(m.file).c_str(), nullptr);
-            if (env.write(m.file, *m.draft, &error)) {
-                env.log(m.name + ": " + and_list(m.edits) + " saved in '" + utf8(m.file) + "'");
+            const bool newer = !m.street && now && m.disk && *now != *m.disk;
+            const std::string text = newer ? with_changes(m, *now) : *m.draft;
+            if (env.write(m.file, text, &error)) {
+                env.log(m.name + ": " + and_list(m.edits) + " saved in '" + utf8(m.file) + "'" +
+                        (newer ? " (written meanwhile by somebody else: the rest is as that one left it)" : ""));
                 if (m.street)
-                    street_send(env, *m.draft);
-                m.disk = m.draft;
+                    street_send(env, text);
+                m.disk = text;
                 m.draft.reset();
                 m.edits.clear();
                 build_rows(m, env);
@@ -3969,12 +5406,18 @@ bool commit(Page& page, Env& env)
             std::string error;
             if (switch_files(m, m.want_on, env, error)) {
                 m.on = m.want_on;
+                const bool mended = std::exchange(m.mend, false);
                 if (env.turned && !m.files.empty() && !listed(*env.turned, lower(m.files[0].on_path)))
                     env.turned->push_back(lower(m.files[0].on_path));
                 m.turned = true;
                 note_off(m, env);
+                if (m.watched)
+                    m.running = m.on;
                 env.log(m.name + (m.on ? ": turned on" : ": turned off") +
-                        (m.kind == kViseScript ? " (VISE takes it when the game goes on)" : " (from the next start)"));
+                        (m.watched              ? " (VISE takes it when the game goes on)"
+                         : mended            ? ", all of it (from the next start)"
+                         : m.running == m.on ? " (as the game has it)"
+                                             : " (from the next start)"));
             } else {
                 env.log(m.name + ": couldn't turn it " + (m.want_on ? "on: " : "off: ") + error);
                 failed.push_back(m.name + " (" + error + ")");
@@ -3982,9 +5425,42 @@ bool commit(Page& page, Env& env)
         }
     }
     if (!failed.empty()) {
-        say(page, "Couldn't save " + and_list(failed) + ". The rest is saved.", kWarn);
+        say(page, "Couldn't save " + and_list(failed) + (page.alone ? ". It is tried again." : ". The rest is saved."),
+            kWarn);
         return false;
     }
+    return true;
+}
+
+// A mod's own page saves what was changed by itself (3.10.0): once the last
+// change is a moment old (a number goes on changing while a key is held), or
+// `at_once` (the page closes). A save that failed is tried again every few
+// seconds. True: it saved.
+constexpr double kSavesAfter = 0.4, kSavesAgain = 3.0;
+
+bool save_itself(Page& page, Env& env, double now, bool at_once)
+{
+    if (!page.alone || page.mods.empty() || !settings_changed(page.mods[0])) {
+        page.edited.reset();
+        return false;
+    }
+    if (page.edited != page.mods[0].draft) {
+        page.edited = page.mods[0].draft;
+        page.edited_at = now;
+    }
+    if (!at_once && (page.capture || now - page.edited_at < kSavesAfter || now < page.save_next))
+        return false;   // (not while it waits for a key either: the rows are made anew)
+    const bool again = std::exchange(page.save_next, 0.0) > 0.0;
+    const std::vector<Row>& rows = page.mods[0].rows;
+    const Row was = page.row >= 0 && page.row < static_cast<int>(rows.size()) ? rows[static_cast<std::size_t>(page.row)] : Row{};
+    if (!commit(page, env)) {
+        page.save_next = now + kSavesAgain;
+        return false;
+    }
+    page.edited.reset();
+    row_again(page, page.mods[0], was);   // (by the file as it is now: somebody else may have written it meanwhile)
+    if (again)
+        say(page, "Saved.", kGood);
     return true;
 }
 
@@ -3993,6 +5469,7 @@ void drop_changes(Page& page, Env& env)
 {
     for (ModRow& m : page.mods) {
         m.want_on = m.on;
+        m.mend = false;
         if (m.draft) {
             m.draft.reset();
             m.edits.clear();
@@ -4006,7 +5483,8 @@ void drop_changes(Page& page, Env& env)
 struct Pending {
     std::wstring key;
     std::wstring first;                 // its own file, where it is with the mod on (lower case)
-    bool on = true, want_on = true;
+    bool on = true, want_on = true, mend = false;
+    bool own = false;                   // what a mod's own page couldn't save as it closed: for that page too (3.10.0)
     std::optional<std::string> disk, draft;
     std::vector<std::string> edits;
 };
@@ -4022,6 +5500,7 @@ std::vector<Pending> pending_of(const Page& page)
         p.first = m.files.empty() ? std::wstring{} : lower(m.files[0].on_path);
         p.on = m.on;
         p.want_on = m.want_on;
+        p.mend = m.mend;
         p.disk = m.disk;
         if (settings_changed(m)) {
             p.draft = m.draft;
@@ -4043,6 +5522,7 @@ int apply_pending(Page& page, const std::vector<Pending>& pending, const Env& en
             if (m.key != p.key || first != p.first || m.on != p.on || m.disk != p.disk)
                 continue;
             m.want_on = p.want_on;
+            m.mend = p.mend;
             if (p.draft) {
                 m.draft = p.draft;
                 m.edits = p.edits;
@@ -4054,6 +5534,36 @@ int apply_pending(Page& page, const std::vector<Pending>& pending, const Env& en
     }
     sort_mods(page.mods);
     return applied;
+}
+
+// The page has saved this mod's settings file by itself (a mod's own page,
+// 3.10.0); it was `before`. What was kept of that mod goes on top of it now, but
+// for the settings that page saved: there the newer change counts.
+void follow_save(Pending& p, const ModRow& m, const std::optional<std::string>& before, const Env& env)
+{
+    if (p.key != m.key || !m.disk || !before || p.disk != before)
+        return;
+    if (p.draft) {
+        ModRow was = m;
+        was.disk = p.disk;
+        was.draft = p.draft;
+        was.edits = p.edits;
+        build_rows(was, env);
+        for (Row& r : was.rows) {
+            const auto now = std::find_if(m.rows.begin(), m.rows.end(), [&](const Row& n) { return same_row(n, r); });
+            if (r.text == r.saved || now == m.rows.end() || now->text == r.saved)
+                continue;
+            r.text = r.saved;
+            const std::string head = utf8(r.id) + "=";
+            p.edits.erase(std::remove_if(p.edits.begin(), p.edits.end(),
+                                         [&](const std::string& e) { return e.compare(0, head.size(), head) == 0; }),
+                          p.edits.end());
+        }
+        p.draft = with_changes(was, *m.disk);
+        if (p.draft == m.disk)
+            p.draft.reset();   // nothing of it is left
+    }
+    p.disk = m.disk;
 }
 
 // ------------------------------------------------------- the buttons ----
@@ -4114,7 +5624,7 @@ void close_window(Page& page, bool keep)
     if (!edited)
         page.status.clear();
     else if (keep)
-        say(page, m.name + "'s settings are changed. They're saved when you leave Manage Mods.", kGood);
+        say(page, m.name + "'s settings are changed. They're saved when you leave the Mods page.", kGood);
     else
         say(page, "The changes to " + m.name + "'s settings are dropped.", kPlain);
 }
@@ -4141,7 +5651,8 @@ void press_leave(Page& page, int button, Env& env)
         page.close = true;
         return;
     }
-    env.log(std::string("left with ") + (button == kLeaveRestart ? "Save & Restart: " : "Ok: ") + changes_words(page));
+    env.log(std::string("left with ") + (button == kLeaveRestart ? "Save & Restart: " : "Ok: ") + changes_words(page) +
+            " " + restart_words(page));
     if (!commit(page, env)) {
         page.mode = kList;
         return;
@@ -4183,9 +5694,59 @@ void list_act(Page& page, Act act, Env& env)
     }
 }
 
+// Whether the page waits for a key for a setting that takes any (3.9.0).
+bool waits_for_any(const Page& page)
+{
+    if (!page.capture || page.mode != kWindow || page.mod < 0 || page.mod >= static_cast<int>(page.mods.size()))
+        return false;
+    const ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
+    return page.row >= 0 && page.row < static_cast<int>(m.rows.size()) &&
+           m.rows[static_cast<std::size_t>(page.row)].style.all;
+}
+
+// PgUp and PgDn among a mod's settings (3.9.0): to the first one under the
+// heading before or after (up: first to the top of its own), and the list shows
+// that heading first. Without headings: eight settings on. On a mod's own page:
+// the tab before or after, round the ends.
+void part_row(Page& page, const ModRow& m, int dir)
+{
+    if (const auto parts = page.alone ? parts_of(m) : std::vector<Part>{}; parts.size() > 1) {
+        show_part(page, parts[static_cast<std::size_t>(
+                            wrap_index(part_at(parts, page.row) + dir, static_cast<int>(parts.size())))]);
+        return;
+    }
+    int at = -1;
+    bool any = false;
+    for (int i = 0; i < static_cast<int>(m.rows.size()); ++i) {
+        if (m.rows[static_cast<std::size_t>(i)].kind != Row::kHeading)
+            continue;
+        any = true;
+        if (dir > 0 ? at < 0 && i > page.row : next_row(m, i, 1) < page.row)
+            at = i;
+    }
+    if (at >= 0) {
+        page.row = next_row(m, at, 1);
+        page.row_top = at;
+        page.row_fit = page.row;
+        return;
+    }
+    for (int i = 0; i < (any ? static_cast<int>(m.rows.size()) : 8); ++i) {
+        if (page.row == (dir > 0 ? last_row(m) : first_row(m)))
+            break;
+        page.row = next_row(m, page.row, dir);
+    }
+}
+
+// The key that ends the wait for a new one, as the page names it: Back, or Esc
+// where the game gets no keys meanwhile (Back's can be the new key there; 3.9.0).
+const std::string& stays_key(const Page& page)
+{
+    static const std::string esc = "Esc";
+    return page.keeps_keys ? esc : page.back_key;
+}
+
 void window_act(Page& page, Act act, Env& env, double now)
 {
-    (void)now;
     ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
     if (page.capture) {
         const Row& k = m.rows[static_cast<std::size_t>(page.row)];
@@ -4193,7 +5754,7 @@ void window_act(Page& page, Act act, Env& env, double now)
             page.capture = false;
             say(page, k.label + " stays " + shown(k, env.layouts) + ".", kPlain);
         } else {
-            say(page, "Press a key on the keyboard for " + k.label + ". " + (page.pad ? std::string("B") : page.back_key) +
+            say(page, "Press a key on the keyboard for " + k.label + ". " + stays_key(page) +
                           " cancels.", kPlain);
         }
         return;
@@ -4213,6 +5774,10 @@ void window_act(Page& page, Act act, Env& env, double now)
             break;
         case kAccept: close_window(page, page.button == 0); break;
         case kBack: close_window(page, false); break;
+        case kPartUp:
+            page.on_buttons = false;
+            part_row(page, m, -1);
+            break;
         default: break;
         }
         return;
@@ -4222,6 +5787,12 @@ void window_act(Page& page, Act act, Env& env, double now)
     if (!selectable(m.rows[static_cast<std::size_t>(page.row)]))
         page.row = next_row(m, page.row, 1);
     const Row& r = m.rows[static_cast<std::size_t>(page.row)];
+    if (act != kAccept)
+        page.sure_row = -1;
+    if (page.alone && (act == kUp || act == kDown)) {
+        page.row = next_shown(m, shown_span(page, m), page.row, act == kUp ? -1 : 1);
+        return;
+    }
     switch (act) {
     case kUp:
         if (page.row == first_row(m)) {
@@ -4240,7 +5811,9 @@ void window_act(Page& page, Act act, Env& env, double now)
         }
         break;
     case kBack:
-        if (window_changed(page)) {
+        if (page.alone) {
+            page.close = true;
+        } else if (window_changed(page)) {
             page.on_buttons = true;
             page.button = 0;
             say(page, "Keep the changes? Ok keeps them, Cancel drops them.", kPlain);
@@ -4257,8 +5830,18 @@ void window_act(Page& page, Act act, Env& env, double now)
         switch (r.kind) {
         case Row::kKey:
             page.capture = true;
-            say(page, "Press a key for " + r.label + ". " + (page.pad ? std::string("B") : page.back_key) + " cancels.",
-                kPlain);
+            page.esc_at = -1.0;
+            page.held_alone = 0;
+            page.wait_front = false;
+            if (r.style.all) {
+                // (In the pause menu Esc closes everything, unless the mod with the game's keys keeps it from the game.)
+                say(page, "Press a key or a mouse button for " + r.label + ", or turn the wheel. " +
+                              stays_key(page) + (page.keeps_keys ? " cancels; hold it to pick Esc." : " cancels."), kPlain);
+            } else {
+                const std::string with = held_words(r);
+                say(page, "Press a key for " + r.label + (with.empty() ? "" : ", alone or with " + with) + ". " +
+                              stays_key(page) + " cancels.", kPlain);
+            }
             break;
         case Row::kChoice: change(page, m, page.row, 1, env); break;
         case Row::kNumber: say(page, "Left and right change " + r.label + ".", kPlain); break;
@@ -4266,8 +5849,14 @@ void window_act(Page& page, Act act, Env& env, double now)
             say(page, "The page can't type text: " + r.label + " can be changed in " + utf8(leaf(m.file)) + ".",
                 kPlain);
             break;
-        case Row::kDefaults: restore_defaults(page, m); break;
-        case Row::kUndo: undo(page, m, env); break;
+        case Row::kDefaults:
+            if (sure(page, "all keys, in every tab, go back to their defaults.", now))
+                restore_defaults(page, m);
+            break;
+        case Row::kUndo:
+            if (sure(page, "everything here goes back to how it was before the first change.", now))
+                undo(page, m, env);
+            break;
         case Row::kAction: do_action(page, m, r, env); break;
         default: break;
         }
@@ -4276,6 +5865,9 @@ void window_act(Page& page, Act act, Env& env, double now)
         if (r.kind == Row::kKey)
             give_default(page, m, page.row, env);
         break;
+    case kClear: clear_key(page, m, page.row); break;
+    case kPartUp:
+    case kPartDown: part_row(page, m, act == kPartDown ? 1 : -1); break;
     default: break;
     }
 }
@@ -4296,9 +5888,19 @@ void leave_act(Page& page, Act act, Env& env)
     }
 }
 
+// The page has only just opened: a second click, or Enter, right after the one
+// that opened it (a double click) isn't for what lies there now (3.10.0).
+constexpr double kDoubleClick = 0.5;
+bool just_opened(const Page& page, double now)
+{
+    return now - page.opened_at < kDoubleClick;
+}
+
 // A button or a key's action on the page (not a key pressed for a key setting).
 void page_act(Page& page, Act act, Env& env, double now)
 {
+    if (page.alone && act == kAccept && just_opened(page, now))
+        return;
     if (act == kClose) {
         page.capture = false;
         page.close = true;
@@ -4324,7 +5926,7 @@ bool repeats(const Page& page, Act act)
 {
     if (page.mode == kLeave || page.capture)
         return false;
-    if (act == kUp || act == kDown)
+    if (act == kUp || act == kDown || act == kPartUp || act == kPartDown)
         return true;
     if ((act != kLeft && act != kRight) || page.mode != kWindow || page.on_buttons || page.mods.empty())
         return false;
@@ -4345,12 +5947,26 @@ bool is_modifier(uint32_t vk)
     }
 }
 
+// Ctrl, Shift and Alt held with a key (VISE_KEY_MOD_*) but for the key itself:
+// Windows counts Ctrl as held from its own press on, and a mod can have it for a
+// button of the menus (3.9.0).
+uint32_t held_with(uint32_t vk, uint32_t held)
+{
+    switch (plain_vk(vk)) {
+    case VK_SHIFT: return held & ~static_cast<uint32_t>(VISE_KEY_MOD_SHIFT);
+    case VK_CONTROL: return held & ~static_cast<uint32_t>(VISE_KEY_MOD_CTRL);
+    case VK_MENU: return held & ~static_cast<uint32_t>(VISE_KEY_MOD_ALT);
+    default: return held;
+    }
+}
+
 // A key pressed on the keyboard while the page waits for one; `held`: Ctrl,
 // Shift and Alt held with it (VISE_KEY_MOD_*).
 void page_key(Page& page, uint32_t vk, uint32_t held, Env& env)
 {
     if (!page.capture || page.mode != kWindow || page.mods.empty())
         return;
+    page.held_alone = 0;
     ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
     if (page.row < 0 || page.row >= static_cast<int>(m.rows.size()) ||
         m.rows[static_cast<std::size_t>(page.row)].kind != Row::kKey) {
@@ -4358,7 +5974,13 @@ void page_key(Page& page, uint32_t vk, uint32_t held, Env& env)
         return;
     }
     const Row& k = m.rows[static_cast<std::size_t>(page.row)];
-    if (vk == VK_ESCAPE) {
+    if (k.style.all) {
+        // Any key (3.9.0), Shift, Ctrl and Alt by themselves (either side: one key).
+        if (bind(page, m, page.row, plain_vk(vk), 0, env))
+            page.capture = false;
+        return;
+    }
+    if (vk == VK_ESCAPE || vk == VK_BACK) {
         page.capture = false;
         say(page, k.label + " stays " + shown(k, env.layouts) + ".", kPlain);
         return;
@@ -4370,10 +5992,110 @@ void page_key(Page& page, uint32_t vk, uint32_t held, Env& env)
         page.capture = false;
 }
 
+// Whether a press of one of the page's own keys ends the wait for a new one:
+// Menu and Back do; but a Back key that a mod can have is the new key itself
+// (R, which VODKA has for B beside Backspace), and Ctrl, Shift and Alt may be
+// held for the key still to come (3.8.0). So is a Menu key (P) where the game
+// gets no keys meanwhile (keeps_keys; 3.9.0). Where any key will do only
+// Backspace ends it, and with keeps_keys nothing here: Esc, wait_key says how.
+bool stops_wait(const Page& page, uint32_t vk, Act act)
+{
+    if (act != kBack && (act != kClose || !page.keeps_keys))
+        return act == kClose;
+    if (waits_for_any(page))
+        return !page.keeps_keys && (vk == VK_BACK || vk == VK_ESCAPE);
+    return !is_modifier(vk) && key_text(vk, page.layouts).empty();
+}
+
+// How long Esc has to be held to be the new key itself (3.9.0).
+constexpr double kEscHeld = 0.6;
+
+// The keyboard while the page waits for a key: `vk` went down (`repeat`: again,
+// held) or up, with `held` held with it; `act`: what it does on the page
+// otherwise (less than 0: nothing). Where any key will do and the game gets
+// none, Esc let go at once cancels, and held it is the new key (3.9.0). Shift,
+// Ctrl and Alt are it once they are let go, with no other key between: Alt may be
+// the beginning of Alt+Tab.
+void wait_key(Page& page, uint32_t vk, uint32_t held, bool down, bool repeat, int act, Env& env, double now)
+{
+    const bool any = waits_for_any(page);
+    if (any && page.keeps_keys && vk == VK_ESCAPE) {
+        if (down && !repeat)
+            page.esc_at = now;
+        if (page.esc_at < 0.0 || (down && now - page.esc_at < kEscHeld))
+            return;
+        const bool pick = now - page.esc_at >= kEscHeld;
+        page.esc_at = -1.0;
+        if (pick)
+            page_key(page, vk, 0, env);
+        else
+            page_act(page, kBack, env, now);
+        return;
+    }
+    const uint32_t alone = plain_vk(vk);
+    if (any && !down && is_modifier(vk) && page.held_alone == alone) {
+        page_key(page, alone, 0, env);
+        return;
+    }
+    if (!down || repeat)
+        return;
+    if (any && alone == VK_CONTROL && env.alt_gr && env.alt_gr())
+        return;   // AltGr: its Alt comes next
+    if (act >= 0 && stops_wait(page, alone, static_cast<Act>(act)))
+        page_act(page, page.keeps_keys ? kBack : static_cast<Act>(act), env, now);
+    else if (any && is_modifier(vk))
+        page.held_alone = alone;
+    else
+        page_key(page, vk, held, env);
+}
+
+// The player goes to another window (Alt+Tab, a click beside the game) while the
+// page waits for a key that can be any: the wait is over, or the click that comes
+// back would be the new key. `front`: the game's window is in front now (3.9.0).
+void wait_in_front(Page& page, bool front, Env& env, double now)
+{
+    if (!waits_for_any(page))
+        return;
+    if (front) {
+        page.wait_front = true;
+    } else if (page.wait_front) {
+        page.wait_front = false;
+        page_act(page, kBack, env, now);
+    }
+}
+
+// The mouse while the page waits for a key that can be any (3.9.0): a button
+// (its key code) or a notch of the wheel is the new key. Not the second click
+// of a double click on the setting, nor a wheel that still turns.
+void wait_mouse(Page& page, uint32_t vk, Env& env, double now)
+{
+    if (!waits_for_any(page))
+        return;
+    if (vk == kWheelUp || vk == kWheelDown) {
+        const bool still = now - page.wheel_at < 0.3;
+        page.wheel_at = now;
+        if (still)
+            return;
+    } else if ((vk == VK_LBUTTON || vk == VK_RBUTTON) && now - page.click_at < 0.5) {
+        return;
+    }
+    page_key(page, vk, 0, env);
+    page.wheel_spent = (vk == kWheelUp || vk == kWheelDown) && !page.capture;
+}
+
+// The wheel turned while the page doesn't wait for a key: false while that is
+// still the turn that was picked as one (it moves nothing; 3.9.0).
+bool wheel_moves(Page& page, double now)
+{
+    page.wheel_spent = page.wheel_spent && now - page.wheel_at < 0.3;
+    page.wheel_at = now;
+    return !page.wheel_spent;
+}
+
 // ------------------------------------------------- the game's palms ----
 // The palm trees at the foot of the game's Settings page, as its frames show
-// them (palms.py; the middle palm's crown top, hidden behind the controller
-// picture in those frames, is the right palm's moved over: fill2.py): where
+// them (the middle palm's crown top, hidden behind the controller
+// picture in those frames, is the right palm's moved over): where
 // they stand on a 1920 x 1080 screen (x from its right edge, as the game keeps
 // them there), their ink and how much of it each pixel takes (0 to 15:
 // fifteenths of kPalmAlpha), in runs: a count, then a value.
@@ -8431,13 +10153,10 @@ const Look kStartLook{true,
 const Rgba kPlumLeft{0x3d / 255.0f, 0x1a / 255.0f, 0x37 / 255.0f, 0.86f};
 const Rgba kPlumRight{0x6b / 255.0f, 0x24 / 255.0f, 0x43 / 255.0f, 0.86f};
 // The start menu's look (3.5.0): each part of the page in a dark box, all
-// alike, so its words read over the sunset (the user: "add dark boxes behind
-// all of the screen squares, and make them look unified"); the key hints in
-// Start Menu's own grey, as its Saves page has them, smaller and on the
-// picture ("make them smaller and remove the black box behind").
-// The boxes: plum, a coral line along their tops, no box behind the title
-// (the user picked it from seven looks, 2026-12-21: D, "Lined up"; "remove
-// the box from the MANAGE MODS header").
+// alike, so its words read over the sunset; the key hints in Start Menu's
+// own grey, as its Saves page has them, smaller and on the picture, with no
+// box behind them.
+// The boxes: plum, a coral line along their tops, no box behind the title.
 const Rgba kBoxFill{34 / 255.0f, 12 / 255.0f, 30 / 255.0f, 0.82f};
 const Rgba kBoxTop{245 / 255.0f, 126 / 255.0f, 86 / 255.0f, 1.0f};
 const Rgba kHintGrey{140 / 255.0f, 134 / 255.0f, 148 / 255.0f, 1.0f};
@@ -8699,12 +10418,132 @@ std::vector<std::string> wrap(const Painter& paint, const std::string& text, flo
     return lines;
 }
 
+// ---- a question over the dimmed screen: this page's on the way out, and Quit's (3.10.0: one drawing for both)
+//
+// Small, and it names no keys: the ones before were 900 x 500, with words as big as the page's and a row of keys. In
+// units of a screen 1080 high, as all of the page.
+constexpr double kAskWide = 560, kAskPad = 26, kAskIn = kAskWide - 2 * kAskPad;                 // the window, the room for its words
+constexpr double kAskGap = 10, kAskButton = (kAskIn - 2 * kAskGap) / 3, kAskButtonHigh = 38;    // three of them fill that room
+constexpr double kAskTitle = 26, kAskWords = 21, kAskPitch = 28, kAskLabel = 20, kAskUnder = 20, kAskUnderPitch = 25;
+
+// Words between its title and its buttons, or under a button.
+struct AskLine {
+    std::string text;
+    int32_t weight = VISE_TEXT_WEIGHT_REGULAR;
+    Rgba colour = kText;
+    int most = 2;                    // lines at most
+};
+
+// Where its parts went: the mouse finds what it points at by them.
+struct Asked {
+    double scale = 1.0;
+    Box window;
+    std::vector<Box> buttons;
+};
+
+// Pixels a unit: the page's, but not so few that its small words can't be read (a window 720 high: as if it were 864),
+// nor so many that it would be wider than the window.
+double ask_scale(float W, float H)
+{
+    return std::min(std::max(std::min(W / 1920.0, H / 1080.0), 0.8), W / (kAskWide + 40.0));
+}
+
+// `labels`: its buttons, `lit` the highlighted one. `under`: what each of them does; the window has room for the
+// longest, so it stays as it is while the highlight goes from button to button.
+Asked draw_question(const Painter& paint, float W, float H, const std::string& title, const std::vector<AskLine>& body,
+                    const std::vector<std::string>& labels, int lit, const std::vector<AskLine>& under)
+{
+    Asked L;
+    const Look& lk = look_of(paint);
+    const double s = L.scale = ask_scale(W, H);
+    const auto px = [&](double v) { return static_cast<float>(v * s); };
+    const auto caps = [](double size) { return 0.526 * size; };   // Segoe UI's capitals
+    const auto lines_in = [&](const AskLine& l, double size) {
+        return wrap(paint, l.text, px(size), l.weight, kAskIn * s, l.most);
+    };
+    // What goes where, down from the window's top (words by the top of their capitals): the title, its rule, the
+    // words, the buttons, what the highlighted one does.
+    const double title_at = 25, rule_at = 50;
+    double y = 74, end = rule_at;   // where the next goes, and where the last one ended
+    std::vector<std::pair<double, std::vector<std::string>>> said;
+    for (const AskLine& l : body) {
+        said.emplace_back(y, lines_in(l, kAskWords));
+        const double n = static_cast<double>(said.back().second.size());
+        if (n > 0) {
+            end = y + (n - 1) * kAskPitch + caps(kAskWords);
+            y += n * kAskPitch + 3;
+        }
+    }
+    const double buttons_at = end + 22;
+    std::vector<std::string> does;
+    double under_at = 0.0;
+    if (!labels.empty()) {
+        std::size_t most = 0;
+        lit = std::clamp(lit, 0, static_cast<int>(labels.size()) - 1);
+        for (std::size_t j = 0; j < under.size(); ++j) {
+            auto lines = lines_in(under[j], kAskUnder);
+            most = std::max(most, lines.size());
+            if (static_cast<int>(j) == lit)
+                does = std::move(lines);
+        }
+        end = buttons_at + kAskButtonHigh;
+        under_at = end + 18;
+        if (most > 0)
+            end = under_at + static_cast<double>(most - 1) * kAskUnderPitch + caps(kAskUnder);
+    }
+    const double high = end + 24;
+
+    paint.fill({0.0, 0.0, W, H}, {0.0f, 0.0f, 0.0f, 0.55f}, 0.0f);
+    const double x0 = std::round((W - kAskWide * s) / 2.0), y0 = std::round((H - high * s) / 2.0);
+    const auto box = [&](double x, double top, double w, double h) { return Box{x0 + x * s, y0 + top * s, w * s, h * s}; };
+    const auto words = [&](double x, double cap_top, const std::string& t, double size, int32_t weight, Rgba c) {
+        paint.text(x0 + x * s, y0 + (cap_top - 0.285 * size) * s, t, px(size), weight, c);
+    };
+    const auto width_of = [&](const std::string& t, double size, int32_t weight) {
+        float w = 0.0f, h = 0.0f;
+        paint.measure(t, px(size), weight, w, h);
+        return static_cast<double>(w) / s;
+    };
+    const float line = static_cast<float>(std::max(1.0, 1.5 * s));
+    L.window = box(0, 0, kAskWide, high);
+    const float round = lk.start ? 0.0f : px(8);   // the start menu's: square
+    paint.fill(L.window, lk.sheet, round);
+    paint.outline(L.window, alpha(lk.accent, lk.start ? 0.6f : 0.5f), round, line);
+    words(kAskPad, title_at, title, kAskTitle, VISE_TEXT_WEIGHT_BOLD, lk.text);
+    paint.fill(box(kAskPad, rule_at, 150, 1.5), lk.accent, 0.0f);
+    fade_box(paint, box(kAskPad + 150, rule_at, 250, 1.5), lk.accent, alpha(lk.accent, 0.0f));
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        for (std::size_t k = 0; k < said[i].second.size(); ++k)
+            words(kAskPad, said[i].first + static_cast<double>(k) * kAskPitch, said[i].second[k], kAskWords, body[i].weight,
+                  body[i].colour);
+    }
+    for (std::size_t j = 0; j < labels.size(); ++j) {
+        const double x = kAskPad + static_cast<double>(j) * (kAskButton + kAskGap);
+        const bool on = static_cast<int>(j) == lit;
+        const Box b = box(x, buttons_at, kAskButton, kAskButtonHigh);
+        const float corner = lk.start ? 0.0f : px(5);
+        if (on)
+            lit_box(paint, b, s, corner);
+        else
+            paint.outline(b, alpha(lk.text, 0.7f), corner, line);
+        const double lw = width_of(labels[j], kAskLabel, VISE_TEXT_WEIGHT_SEMIBOLD);
+        words(x + (kAskButton - lw) / 2, buttons_at + (kAskButtonHigh - caps(kAskLabel)) / 2, labels[j], kAskLabel,
+              VISE_TEXT_WEIGHT_SEMIBOLD, on ? lk.lit : lk.text);
+        L.buttons.push_back(b);
+    }
+    for (std::size_t k = 0; k < does.size(); ++k)
+        words(kAskPad, under_at + static_cast<double>(k) * kAskUnderPitch, does[k], kAskUnder,
+              under[static_cast<std::size_t>(lit)].weight, under[static_cast<std::size_t>(lit)].colour);
+    return L;
+}
+
 // A list's scrollbar, drawn when the list doesn't all fit (track w 0: none).
 struct ScrollBar {
     Box track;                       // the thin rail beside the list
     Box thumb;                       // the part of it that stands for the rows shown
     Box grab;                        // where the mouse takes it: the rail, wider
-    int first = 0;                   // the rows shown: `room` of them from `first`, of `count`
+    int from = 0;                    // the list's first row (a mod's own page: its tab's; 3.10.0)
+    int first = 0;                   // the rows shown: `room` of them from `first` of them on, of `count`
     int room = 0;
     int count = 0;
 };
@@ -8726,7 +10565,8 @@ struct PageLayout {
     Box link;                        // the highlighted mod's GitHub page (w 0: none)
     Box info_tab;                    // the highlighted mod's Info tab, under its name (w 0: none)
     Box settings_tab;                // its Settings tab, right of it (w 0: none)
-    Box notice;                      // that a restart is needed
+    std::vector<std::pair<Box, int>> parts;   // a mod's own page: its tabs, each with its number (3.10.0)
+    Box notice;                      // whether a restart is needed
     Box window;                      // a mod's settings in the panel (their rows, scrollbar and buttons), or the
                                      // question on the way out (w 0: none)
     std::vector<Box> rows;           // the settings' rows shown: rows from row_first on
@@ -8755,6 +10595,7 @@ const char* kind_words(int kind)
     switch (kind) {
     case kVisePlugin: return "VISE plugin";
     case kViseScript: return "VISE script";
+    case kOwnProgram: return "Its own program";
     default: return "VODKA mod";
     }
 }
@@ -8767,42 +10608,47 @@ std::string version_words(const std::string& version)
     return digit(version[0]) ? "v" + version : version;
 }
 
-// Whether it runs, as the info panel says it.
-std::string status_words(const ModRow& m)
+// Whether it runs, as the info panel says it (`start`: opened from the start
+// menu, before the game has loaded).
+std::string status_words(const ModRow& m, bool start = false)
 {
-    if (m.files.empty())
+    if (m.mend)
+        return std::string(m.want_on ? "On" : "Off") + " once saved, all of it";
+    if (m.files.empty() || m.want_on == m.on)
         return m.state;
-    if (m.want_on != m.on) {
-        if (m.kind == kViseScript)
-            return m.want_on ? "On once saved: it starts when you're back in the game"
-                             : "Off once saved: it stops when you're back in the game";
-        return m.want_on ? "On once saved: it starts when the game restarts"
-                         : "Off once saved: it stops when the game restarts";
-    }
-    return m.state;
+    if (!m.watched && m.running == m.want_on)
+        return m.want_on ? "On once saved: the game still runs it" : "Off once saved: the game isn't running it now";
+    return std::string(m.want_on ? "On once saved: it starts " : "Off once saved: it stops ") +
+           (m.watched ? when_it_goes_on(start) : "when the game restarts");
 }
 
 // The short word at the right of a mod's row, by its switch: it is on and
-// doesn't run, or it is off and still runs. Empty: none.
+// doesn't run, or it is off and still runs. Empty: none. In the switch's place
+// for a mod that runs on its own (3.8.0).
 std::string tag_of(const ModRow& m)
 {
+    if (m.kind == kOwnProgram && m.running)
+        return "Runs on its own";
     if (m.files.empty())
         return "Not found";
     if (m.on && m.want_on && !m.running)
         return m.turned ? "After restart" : "Not running";
     if (!m.on && !m.want_on && m.running)
         return "Until restart";
+    if (m.want_on == m.on && !m.mend && !odd_file(m).empty())
+        return m.on ? "Partly off" : "Partly on";
     return {};
 }
 
-// What the info lines say of the highlighted mod in the list (`pad`: the
-// pad's buttons named, else the keyboard's and the mouse's).
-std::string mod_words(const ModRow& m, bool pad)
+// What the info lines say of the highlighted mod in the list.
+std::string mod_words(const ModRow& m)
 {
-    std::string text = has_rows(m) ? std::string(pad ? "A opens its settings." : "Enter or a click opens its settings.")
-                                   : m.problem;
+    std::string text = has_rows(m) ? std::string("Enter or a click opens its settings.") : m.problem;
     if (has_rows(m) && !m.note.empty())
         text += " " + m.note;
+    if (const std::string odd = m.want_on == m.on && !m.mend ? odd_file(m) : std::string(); !odd.empty())
+        text += " " + odd + (m.on ? " is off: turn the mod off and on again here, and all of it is on."
+                                  : " is on: turn the mod on and off again here, and all of it is off.");
     if (!m.why.empty())
         text += " VISE's log: " + m.why + ".";
     return text;
@@ -8815,7 +10661,7 @@ std::string row_words(const ModRow& m, const Row& r)
     case Row::kKey: {
         std::string text = r.about.empty() ? r.label + "." : sentence(r.about);
         if (r.declared && r.default_vk)
-            text += " Default: " + key_name(r.default_text, r.default_vk) + ".";
+            text += " Default: " + r.default_cap + ".";
         return text;
     }
     case Row::kChoice:
@@ -8835,34 +10681,64 @@ std::string row_words(const ModRow& m, const Row& r)
                utf8(leaf(m.file)) + ".";
     case Row::kDefaults: return "Gives every key of " + m.name + " its default.";
     case Row::kUndo:
-        return "Puts " + utf8(leaf(m.file)) + " back as it was before Manage Mods first changed it, this time the game "
-               "runs.";
+        return "Puts " + utf8(leaf(m.file)) + " back as it was before the Mods page first changed it, this time the "
+               "game runs.";
     case Row::kInfo:
     case Row::kAction: return r.about.empty() ? r.label + "." : r.about;
     default: return {};
     }
 }
 
-// What the buttons of the question on the way out do.
-const char* leave_words(int button, bool start)
+// What a mod's own page says of the highlighted setting, under its name (3.10.0).
+std::string own_words(const ModRow& m, const Row& r)
 {
-    if (start) {
-        // From the start menu (3.4.0): the game hasn't loaded yet.
-        switch (button) {
-        case kLeaveOk: return "Saves the changes and goes back to the start menu. They take effect the next time the game "
-                              "starts.";
-        case kLeaveRestart: return "Saves the changes and starts the game again now, so they take effect.";
-        default: return "Drops all the changes and goes back to the start menu.";
-        }
-    }
-    switch (button) {
-    case kLeaveOk: return "Saves the changes and goes back to the pause menu. They take effect the next time the game starts.";
-    case kLeaveRestart: return "Saves the changes and restarts the game now. Anything the game hasn't saved is lost.";
-    default: return "Drops all the changes and goes back to the pause menu.";
+    switch (r.kind) {
+    case Row::kKey: return r.about.empty() ? std::string() : sentence(r.about);
+    case Row::kDefaults: return "Gives all keys, in every tab, their defaults.";
+    case Row::kUndo:
+        return "Puts everything here back as it was before the first change, this time the game runs.";
+    default: return sentence(row_words(m, r));
     }
 }
 
-constexpr char kNotice[] = "A game restart is required for enabled, disabled or edited mods to take effect.";
+// At that page's foot: nothing has to be saved there. And when a change of the
+// highlighted setting takes effect, if that isn't at once.
+std::string saves_words(const Row* r)
+{
+    const std::string saved = "Changes are saved automatically.";
+    if (!r || r->takes == Takes::kAtOnce || r->kind == Row::kDefaults || r->kind == Row::kUndo ||
+        r->kind == Row::kInfo || r->kind == Row::kText)
+        return saved;
+    return saved + (r->takes == Takes::kAtStart    ? " This one takes effect the next time the game starts."
+                    : r->takes == Takes::kOnResume ? " This one takes effect when the game goes on."
+                                                   : " A game restart may be required for this one.");
+}
+
+// What the buttons of the question on the way out do (`start`: from the start
+// menu, 3.4.0: the game hasn't loaded yet). Ok says when the changes take
+// effect, when that is one moment for them all (3.7.2).
+std::string leave_words(int button, bool start, const Waits& waits)
+{
+    const std::string back = start ? "goes back to the start menu." : "goes back to the pause menu.";
+    switch (button) {
+    case kLeaveOk: {
+        const bool restart = waits.restart && !waits.maybe && !waits.game && !waits.mod && !waits.own;
+        const bool game = waits.game && !waits.restart && !waits.maybe && !waits.mod && !waits.own;
+        return "Saves the changes and " + back +
+               (restart ? std::string(" They take effect the next time the game starts.")
+                : game  ? std::string(" They take effect ") + when_it_goes_on(start) + "."
+                        : std::string());
+    }
+    case kLeaveRestart:
+        return start ? "Saves the changes and starts the game again now, so they take effect."
+                     : "Saves the changes and restarts the game now. Anything the game hasn't saved is lost.";
+    default: return "Drops all the changes and " + back;
+    }
+}
+
+// Under the list while nothing is changed (3.7.2: before, "for enabled,
+// disabled or edited mods", whatever was changed); then restart_words.
+constexpr char kNotice[] = "A game restart is required for most mods turned on or off, and for some settings.";
 
 PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double now)
 {
@@ -8950,6 +10826,122 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
         return b;
     };
 
+    // A tab: the one shown white with dark words, the others outlined (brighter
+    // under the mouse), dim where a click opens nothing. As wide as its words and
+    // `pad` at either side, `least` at least.
+    const auto tab = [&](double x, double y, double h, double size, double pad, double least, const std::string& label,
+                         bool shown, bool open, bool hover) {
+        const double lw = width_of(label, size, VISE_TEXT_WEIGHT_BOLD);
+        const double w = std::max(least, lw + 2 * pad);
+        const Box b = box(x, y, w, h);
+        if (shown) {
+            lit_box(paint, b, s, 0.0f);
+        } else {
+            const bool lit = open && hover;
+            paint.fill(b, alpha(lk.text, !open ? 0.05f : lit ? 0.26f : 0.12f), 0.0f);
+            paint.outline(b, alpha(lk.text, !open ? 0.15f : lit ? 0.8f : 0.4f), 0.0f, static_cast<float>(hair));
+        }
+        words(x + (w - lw) / 2, y + (h - 0.526 * size) / 2, label, size, VISE_TEXT_WEIGHT_BOLD,
+              shown ? lk.lit : open ? lk.text : alpha(lk.text, 0.35f));
+        return b;
+    };
+    // A mod's settings as rows, those of `shown_span`: the one highlighted white
+    // with its value at the right, a scrollbar right of them (centered on
+    // `bar_x`) when they don't all fit. In the info panel, and on a page of
+    // their own (3.10.0), where they are bigger.
+    struct RowsAt {
+        double x0, x1, top, pitch, bar;   // their edges, the first one's top, how far apart they are, how high
+        int room;                         // how many there is room for
+        double words_in, value_in, key_in;   // how far from the edges: the words, a value, a key's box
+        double size, cap, value, value_cap, key, key_cap, key_box;   // each one's size and capitals' height; the box's
+        double bar_x;
+    };
+    const auto setting_rows = [&](const ModRow& m, const RowsAt& at) {
+        const Span span = shown_span(page, m);
+        const int rows = span.to - span.from;
+        const double iw = at.x1 - at.x0;
+        if (rows > 0) {
+            page.row = std::clamp(page.row, span.from, span.to - 1);
+            const bool moved = page.row != page.row_fit;   // by the keys: the mouse picks rows in sight
+            if (page.row < page.row_top)
+                page.row_top = page.row;
+            if (page.row >= page.row_top + at.room)
+                page.row_top = page.row - at.room + 1;
+            // A heading right above the highlight shows with it.
+            if (moved && page.row_top == page.row && page.row > span.from &&
+                m.rows[static_cast<std::size_t>(page.row - 1)].kind == Row::kHeading)
+                page.row_top = page.row - 1;
+            page.row_fit = page.row;
+        }
+        page.row_top = std::clamp(page.row_top, span.from, std::max(span.from, span.to - at.room));
+        L.row_first = page.row_top;
+        for (int r = page.row_top; r < std::min(span.to, page.row_top + at.room); ++r) {
+            const Row& row = m.rows[static_cast<std::size_t>(r)];
+            const double top = at.top + (r - page.row_top) * at.pitch;
+            const Box rb = box(at.x0, top, iw, at.bar);
+            L.rows.push_back(rb);
+            const double cap_top = top + (at.bar - at.cap) / 2;
+            if (row.kind == Row::kHeading) {
+                words(at.x0 + 2, top + at.bar - 13.2 - 8, one_line(caps_of(row.label), 25, VISE_TEXT_WEIGHT_BOLD, iw - 4),
+                      25, VISE_TEXT_WEIGHT_BOLD, lk.accent);
+                paint.fill({X(at.x0), Y(top + at.pitch) - hair, iw * s, hair}, alpha(lk.accent, 0.35f), 0.0f);
+                continue;
+            }
+            const bool lit = !page.on_buttons && r == page.row;
+            if (lit)
+                highlight(paint, rb, 1.0f, s, at.words_in);
+            paint.fill({X(at.x0), Y(top + at.pitch) - hair, iw * s, hair}, alpha(lk.text, lk.start ? 0.1f : 0.14f), 0.0f);
+            const Rgba c = lit ? lk.lit : lk.dim;
+            // The value at the right: a key in a cap (pink while the page
+            // waits for a new one), a choice or a number between arrows
+            // while highlighted, text dimmed.
+            double value_w = 0.0;
+            if (row.kind == Row::kKey) {
+                const bool waiting = lit && page.capture;
+                const std::string label =
+                    waiting ? std::string("Press a key")
+                            : one_line(shown(row, page.layouts), at.key, VISE_TEXT_WEIGHT_SEMIBOLD, 240);
+                const double lw = width_of(label, at.key, VISE_TEXT_WEIGHT_SEMIBOLD);
+                const double cw = std::max(at.key_box + 4, lw + 26), ch = at.key_box;
+                const Box cap = box(at.x1 - at.key_in - cw, top + (at.bar - ch) / 2, cw, ch);
+                // (The start menu's look: a light cap on its plum too.)
+                const Rgba fill = waiting              ? lk.accent
+                                  : lit && !lk.start   ? kInk
+                                                       : alpha(lk.text, row.vk ? 0.92f : 0.35f);
+                const Rgba ink = waiting || lk.start ? lk.ink : lit ? lk.text : kInk;
+                paint.fill(cap, fill, static_cast<float>(5 * s));
+                words(at.x1 - at.key_in - cw + (cw - lw) / 2, top + (at.bar - at.key_cap) / 2, label, at.key,
+                      VISE_TEXT_WEIGHT_SEMIBOLD, ink);
+                value_w = cw + at.key_in;
+            } else if (row.kind == Row::kChoice || row.kind == Row::kNumber || row.kind == Row::kText ||
+                       (row.kind == Row::kInfo && !trim(row.text).empty())) {
+                // A numbered choice with what its number means ("1 · clothes").
+                std::string full = shown(row, page.layouts);
+                if (row.kind == Row::kChoice && !is_toggle(row) && is_number(trim(row.text))) {
+                    if (const std::wstring meaning = meaning_of(row.notes, row.text); !meaning.empty())
+                        full += "  \xC2\xB7  " + utf8(meaning);
+                }
+                const std::string v = one_line(full, at.value, VISE_TEXT_WEIGHT_REGULAR, 300);
+                const bool arrows = lit && (row.kind == Row::kChoice || row.kind == Row::kNumber);
+                const std::string t = arrows ? "\xE2\x80\xB9   " + v + "   \xE2\x80\xBA" : v;
+                const double tw = width_of(t, at.value, VISE_TEXT_WEIGHT_REGULAR);
+                const Rgba vc = row.kind == Row::kText   ? alpha(c, 0.5f)
+                                : row.kind == Row::kInfo ? alpha(c, 0.75f)
+                                : lit                    ? lk.lit
+                                                         : alpha(lk.dim, 0.85f);
+                words(at.x1 - at.value_in - tw, top + (at.bar - at.value_cap) / 2, t, at.value, VISE_TEXT_WEIGHT_REGULAR,
+                      vc);
+                value_w = tw + at.value_in;
+            }
+            words(at.x0 + at.words_in, cap_top,
+                  one_line(row.label, at.size, VISE_TEXT_WEIGHT_REGULAR, iw - at.words_in - value_w - 24), at.size,
+                  VISE_TEXT_WEIGHT_REGULAR, c);
+        }
+        L.row_bar = scrollbar(kRowBar, true, at.bar_x, at.top, at.room * at.pitch - (at.pitch - at.bar),
+                              page.row_top - span.from, at.room, rows);
+        L.row_bar.from = span.from;
+    };
+
     // The backdrop, over the whole screen: the pause menu is not seen. The
     // game's palms at its foot, from the right edge (where the game has them
     // on a wider screen too).
@@ -8974,125 +10966,12 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
         dark_box(paint, box(17, 158, 1042 - 17, 812 - 158), hair, s);
         dark_box(paint, box(1124, 158, 1904 - 1124, 812 - 158), hair, s);
     }
-    words(lk.start ? 51 : 34, lk.start ? 35 : 33, kTitle, 49, VISE_TEXT_WEIGHT_BOLD, lk.text);
+    words(lk.start ? 51 : 34, lk.start ? 35 : 33, page.alone ? page.title : std::string(kTitle), 49,
+          VISE_TEXT_WEIGHT_BOLD, lk.text);
 
-    const double list_x0 = 33, list_x1 = 996, text_x = 64;
-    const double head_top = 143, rows_top = head_top + 94.4, pitch = 68.5, bar_h = 67.4, rows_bottom = 830;
-    words(51, 194, "INSTALLED MODS", 47, VISE_TEXT_WEIGHT_BOLD, lk.text);
+    const double list_x0 = 33, list_x1 = 996, text_x = 64;   // the list's edges, and its words
     const int mod_count = static_cast<int>(page.mods.size());
-    if (mod_count > 0) {
-        // How many are on and off, and how many changed, at the heading's right.
-        int on = 0, edited = 0;
-        for (const ModRow& m : page.mods) {
-            on += m.want_on ? 1 : 0;
-            edited += changed(m) ? 1 : 0;
-        }
-        const std::string counts = std::to_string(on) + " on  \xC2\xB7  " + std::to_string(mod_count - on) + " off";
-        const std::string more = edited ? "  \xC2\xB7  " + std::to_string(edited) + " changed" : std::string();
-        const double cw = width_of(counts, 28, VISE_TEXT_WEIGHT_REGULAR);
-        const double mw = more.empty() ? 0.0 : width_of(more, 28, VISE_TEXT_WEIGHT_REGULAR);
-        const double cap = 194 + 0.526 * (47 - 28);   // on the heading's baseline
-        words(list_x1 - 24 - mw - cw, cap, counts, 28, VISE_TEXT_WEIGHT_REGULAR, alpha(lk.text, 0.7f));
-        if (!more.empty())
-            words(list_x1 - 24 - mw, cap, more, 28, VISE_TEXT_WEIGHT_REGULAR, lk.accent);
-    }
-    const int mod_room = std::max(1, static_cast<int>((rows_bottom - rows_top) / pitch));
-    page.mod = wrap_index(page.mod, std::max(mod_count, 1));
-    if (page.mod < page.mod_top)
-        page.mod_top = page.mod;
-    if (page.mod >= page.mod_top + mod_room)
-        page.mod_top = page.mod - mod_room + 1;
-    page.mod_top = std::clamp(page.mod_top, 0, std::max(0, mod_count - mod_room));
-    L.list = box(list_x0, rows_top, list_x1 - list_x0, mod_room * pitch);
-    L.mod_first = page.mod_top;
-    if (mod_count == 0)
-        words(text_x, rows_top + (pitch - 17.6) / 2, "No mods were found.", 33.5, VISE_TEXT_WEIGHT_REGULAR,
-              alpha(lk.text, 0.6f));
-    for (int i = page.mod_top; i < std::min(mod_count, page.mod_top + mod_room); ++i) {
-        const ModRow& m = page.mods[static_cast<std::size_t>(i)];
-        const double top = rows_top + (i - page.mod_top) * pitch;
-        const bool here = i == page.mod;
-        const bool lit = here && page.mode == kList;   // white while the list has the highlight
-        const Box row = box(list_x0, top, list_x1 - list_x0, bar_h);
-        L.mod_rows.push_back(row);
-        if (here)
-            highlight(paint, row, lit ? 1.0f : lk.start ? 0.45f : 0.16f, s);
-        // The line under it; pink between the groups (on, then off), as they
-        // were when the page opened.
-        const bool split = i + 1 < mod_count && page.mods[static_cast<std::size_t>(i + 1)].group != m.group;
-        const double line = split ? 2 * hair : hair;
-        paint.fill({X(list_x0), Y(top + pitch) - line, (list_x1 - list_x0) * s, line},
-                   split ? lk.accent : alpha(lk.text, lk.start ? 0.12f : 0.2f), 0.0f);
-        // Its words: dark on the game's white highlight, white on the start
-        // menu's plum (its other rows dim).
-        const Rgba c = lit ? lk.lit : here ? lk.text : lk.dim;
-        // Its switch, at the right end.
-        const double sw = 72, sh = 36, sx = list_x1 - 24 - sw, sy = top + (bar_h - sh) / 2;
-        const Box track = box(sx, sy, sw, sh);
-        L.switches.push_back(track);
-        const double knob = 28, inset = (sh - knob) / 2;
-        if (m.want_on) {
-            paint.fill(track, lk.accent, static_cast<float>(sh / 2 * s));
-            paint.fill(box(sx + sw - inset - knob, sy + inset, knob, knob), lk.text,
-                       static_cast<float>(knob / 2 * s));
-            if (lit)
-                paint.outline(track, alpha(lk.lit, 0.35f), static_cast<float>(sh / 2 * s), static_cast<float>(hair));
-        } else {
-            paint.fill(track, alpha(c, 0.22f), static_cast<float>(sh / 2 * s));
-            paint.fill(box(sx + inset, sy + inset, knob, knob), alpha(c, 0.85f), static_cast<float>(knob / 2 * s));
-        }
-        // Left of it: that it doesn't run, or still runs.
-        double tag_w = 0.0;
-        if (const std::string tag = tag_of(m); !tag.empty()) {
-            tag_w = width_of(tag, 26, VISE_TEXT_WEIGHT_SEMIBOLD);
-            words(sx - 20 - tag_w, top + (bar_h - 13.7) / 2, tag, 26, VISE_TEXT_WEIGHT_SEMIBOLD,
-                  lit && !lk.start ? alpha(kInk, 0.8f) : lk.accent);
-            tag_w += 20;
-        }
-        // A dot: changed, not saved yet.
-        if (changed(m))
-            paint.fill(box(41, top + bar_h / 2 - 6, 12, 12), lit && !lk.start ? kInk : lk.accent, static_cast<float>(6 * s));
-        // Its name, then its version.
-        const std::string version = version_words(m.version);
-        const double version_w = version.empty() ? 0.0 : width_of(version, 26, VISE_TEXT_WEIGHT_REGULAR) + 14;
-        const double room = sx - 24 - tag_w - text_x;
-        const std::string name = one_line(m.name, 33.5, VISE_TEXT_WEIGHT_REGULAR, std::max(80.0, room - version_w));
-        const double name_w = width_of(name, 33.5, VISE_TEXT_WEIGHT_REGULAR);
-        const double name_cap = top + (pitch - 17.6) / 2;
-        words(text_x, name_cap, name, 33.5, VISE_TEXT_WEIGHT_REGULAR, m.want_on ? c : alpha(c, 0.6f));
-        if (!version.empty() && text_x + name_w + version_w <= sx - 24 - tag_w + 1)
-            words(text_x + name_w + 14, name_cap + 17.6 - 13.7, version, 26, VISE_TEXT_WEIGHT_REGULAR,
-                  alpha(c, m.want_on ? 0.62f : 0.45f));
-    }
-    // Its scrollbar, right of it, when it doesn't all fit.
-    L.mod_bar = scrollbar(kModBar, page.mode == kList, list_x1 + 24, rows_top, mod_room * pitch - (pitch - bar_h),
-                          page.mod_top, mod_room, mod_count);
-    // (No "which of how many" under the list since 3.5.0: the user, of the
-    // start menu's look, "Remove that number", then "Remove the mod count from
-    // the in-game Manage Mods as well". The scrollbar shows it.)
-    // That a restart is needed, under the list. (The start menu's look: in a
-    // box with a coral left edge as wide as the list's.)
-    {
-        const double pitch_n = 34;
-        const auto lines = wrap(paint, kNotice, px(26), VISE_TEXT_WEIGHT_REGULAR, (list_x1 - 51) * s, 2);
-        const double top = lk.start ? foot_top + (62 - 0.526 * 26) / 2 : 926;
-        if (lk.start) {
-            const double tall = 62 + pitch_n * static_cast<double>(lines.empty() ? 0 : lines.size() - 1);
-            const Box d = dark_box(paint, box(17, foot_top, 1042 - 17, tall), hair, s, false);
-            paint.fill({d.x, d.y, std::max(1.0, std::round(4 * s)), d.h}, lk.accent, 0.0f);
-            L.notice = d;
-        } else {
-            paint.fill(box(36, top - 6, 4, pitch_n * static_cast<double>(lines.size()) - 4), lk.accent, 0.0f);
-            L.notice = box(36, top - 6, list_x1 - 36, pitch_n * static_cast<double>(lines.size()));
-        }
-        for (std::size_t i = 0; i < lines.size(); ++i)
-            words(51, top + pitch_n * static_cast<double>(i), lines[i], 26, VISE_TEXT_WEIGHT_REGULAR,
-                  alpha(lk.text, 0.8f));
-    }
-
-    // The highlighted mod: its name and a pink rule, its tabs (Info and
-    // Settings), under them its info (what it is, the facts, its GitHub page
-    // last) or its settings; then what A does or what was just done.
+    // The details at the right: a mod's, or on a mod's own page a setting's.
     const double p0 = 1158, pw = 716, p1 = p0 + pw;
     // The status lines' capitals. (The start menu's look: in a box under the
     // details, at most 3 lines, clear of the hints.)
@@ -9101,187 +10980,312 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
     L.panel = box(p0, 160, pw, info_top + info_lines * info_pitch - 160);
     std::string info_text;
     Tone info_tone = kPlain;
-    if (mod_count == 0) {
-        words(p0, 194, kTitle, 47, VISE_TEXT_WEIGHT_BOLD, lk.text);
-        rule(p0, 236.6, 235.5, 501);
-        lines_of(p0, 271.8, "Mods are looked for in " + folder_words(page.root) +
-                                ", in the mods folder beside vodka.exe, and in VISE's plugins and scripts folders.",
-                 33.5, VISE_TEXT_WEIGHT_REGULAR, pw - 40, 6, 38.4, alpha(lk.text, 0.9f));
+    if (page.alone && mod_count > 0) {
+        // A mod's settings by themselves (3.10.0), laid out as the game's own
+        // Settings page: their headings as tabs under the title, between the
+        // keys that change them; the settings at the left, the highlighted
+        // one's name and what it does at the right.
+        const ModRow& m = page.mods[0];
+        const std::vector<Part> parts = parts_of(m);
+        const std::size_t here = static_cast<std::size_t>(part_at(parts, page.row));
+        const double strip_x0 = 34, strip_x1 = 1886, strip_y = 77, strip_h = 36;
+        if (parts.size() > 1) {
+            // The two keys, light as the game has them there (a click on one
+            // changes the tab as well).
+            const double key_h = 30, key_size = 22, key_gap = 14;
+            const auto key_width = [&](const std::string& name) {
+                return std::max(key_h, width_of(name, key_size, VISE_TEXT_WEIGHT_SEMIBOLD) + 16);
+            };
+            const auto key = [&](double x, const std::string& name, Act act) {
+                const double w = key_width(name), lw = width_of(name, key_size, VISE_TEXT_WEIGHT_SEMIBOLD);
+                const Box b = box(x, strip_y + (strip_h - key_h) / 2, w, key_h);
+                paint.fill(b, alpha(lk.text, 0.92f), static_cast<float>(5 * s));
+                words(x + (w - lw) / 2, strip_y + (strip_h - 0.526 * key_size) / 2, name, key_size,
+                      VISE_TEXT_WEIGHT_SEMIBOLD, kInk);
+                L.hint_boxes.push_back({b, act});
+            };
+            const double left = strip_x0 + key_width(page.tab_keys[0]) + key_gap;
+            const double right = strip_x1 - key_width(page.tab_keys[1]) - key_gap;
+            // The tabs, smaller where they don't all fit; if they still don't,
+            // without the first ones until the one shown is there.
+            const double gap = 6;
+            double size = 24, pad = 22;
+            const auto length = [&](std::size_t from, std::size_t to) {
+                double w = 0.0;
+                for (std::size_t i = from; i <= to; ++i)
+                    w += width_of(caps_of(parts[i].name), size, VISE_TEXT_WEIGHT_BOLD) + 2 * pad + (i > from ? gap : 0.0);
+                return w;
+            };
+            while (size > 18 && length(0, parts.size() - 1) > right - left) {
+                size -= 1;
+                pad = std::max(10.0, pad - 2);
+            }
+            std::size_t first = 0;
+            while (first < here && length(first, here) > right - left)
+                ++first;
+            double x = left;
+            for (std::size_t i = first; i < parts.size() && (i == first || x + length(i, i) <= right + 0.5); ++i) {
+                const Box b = tab(x, strip_y, strip_h, size, pad, 0.0, caps_of(parts[i].name), i == here, true,
+                                  page.part_hover == static_cast<int>(i));
+                L.parts.push_back({b, static_cast<int>(i)});
+                x += b.w / s + gap;
+            }
+            key(strip_x0, page.tab_keys[0], kPartUp);
+            key(x - gap + key_gap, page.tab_keys[1], kPartDown);
+        } else if (!parts.empty() && heading_of(m, parts[0].row) >= 0) {
+            words(strip_x0, strip_y + (strip_h - 0.526 * 28) / 2, caps_of(parts[0].name), 28, VISE_TEXT_WEIGHT_BOLD,
+                  lk.accent);
+        }
+        const double rows_y = 150, kp = 56, kbar = 54.6;
+        const int room = 13;
+        setting_rows(m, {list_x0, list_x1, rows_y, kp, kbar, room, text_x - list_x0, 24, 20, 32, 16.8, 30, 15.8, 26, 13.7,
+                         39, list_x1 + 24});
+        L.window = box(list_x0, rows_y, list_x1 + 42 - list_x0, room * kp);
+        const Row* r = nullptr;
+        if (page.row >= 0 && page.row < static_cast<int>(m.rows.size()) &&
+            selectable(m.rows[static_cast<std::size_t>(page.row)]))
+            r = &m.rows[static_cast<std::size_t>(page.row)];
+        if (r) {
+            const std::string name = caps_of(r->label);
+            double size = 47;   // (a long name smaller, then cut)
+            while (size > 32 && width_of(name, size, VISE_TEXT_WEIGHT_BOLD) > pw)
+                size -= 1;
+            words(p0, 162 + 0.526 * (47 - size), one_line(name, size, VISE_TEXT_WEIGHT_BOLD, pw), size,
+                  VISE_TEXT_WEIGHT_BOLD, lk.text);
+            rule(p0, 204.6, 235.5, 501);
+            const double y = lines_of(p0, 240, own_words(m, *r), 33.5, VISE_TEXT_WEIGHT_REGULAR, pw - 40, 6, 38.4,
+                                      alpha(lk.text, 0.9f)) + 22;
+            if (r->kind == Row::kKey && r->declared && r->default_vk) {
+                words(p0, y + 0.526 * (28 - 23), "DEFAULT", 23, VISE_TEXT_WEIGHT_BOLD, alpha(lk.text, 0.55f));
+                words(p0 + 140, y, one_line(r->default_cap, 28, VISE_TEXT_WEIGHT_REGULAR, pw - 140), 28,
+                      VISE_TEXT_WEIGHT_REGULAR, alpha(lk.text, 0.92f));
+            }
+        }
         info_text = page.status;
         info_tone = page.tone;
+        paint.fill(box(36, 920, 4, 30), lk.accent, 0.0f);
+        words(51, 926, one_line(saves_words(r), 26, VISE_TEXT_WEIGHT_REGULAR, list_x1 - 51), 26, VISE_TEXT_WEIGHT_REGULAR,
+              alpha(lk.text, 0.8f));
     } else {
-        const ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
-        words(p0, 194, one_line(caps_of(m.name), 47, VISE_TEXT_WEIGHT_BOLD, pw), 47, VISE_TEXT_WEIGHT_BOLD, lk.text);
-        rule(p0, 236.6, 235.5, 501);
-        // Its tabs under its name, as the game's Settings tabs look: the one
-        // shown white with dark words, the other outlined (brighter under the
-        // mouse: a click shows it). Settings is greyed out for a mod without
-        // settings.
-        const bool settings = page.mode == kWindow;
-        {
-            const double tab_y = 258, tab_h = 40, tab_size = 24, tab_gap = 8;
-            const auto tab = [&](double x, const char* label, bool shown, bool open, bool hover) {
-                const double lw = width_of(label, tab_size, VISE_TEXT_WEIGHT_BOLD);
-                const double w = std::max(130.0, lw + 44);
-                const Box b = box(x, tab_y, w, tab_h);
-                if (shown) {
-                    lit_box(paint, b, s, 0.0f);
-                } else {
-                    const bool lit = open && hover;
-                    paint.fill(b, alpha(lk.text, !open ? 0.05f : lit ? 0.26f : 0.12f), 0.0f);
-                    paint.outline(b, alpha(lk.text, !open ? 0.15f : lit ? 0.8f : 0.4f), 0.0f, static_cast<float>(hair));
-                }
-                words(x + (w - lw) / 2, tab_y + (tab_h - 0.526 * tab_size) / 2, label, tab_size, VISE_TEXT_WEIGHT_BOLD,
-                      shown ? lk.lit : open ? lk.text : alpha(lk.text, 0.35f));
-                return b;
-            };
-            L.info_tab = tab(p0, kInfoTab, !settings, true, page.tab_hover == kTabInfo);
-            L.settings_tab = tab(p0 + L.info_tab.w / s + tab_gap, kSettingsTab, settings, has_rows(m),
-                                 page.tab_hover == kTabSettings);
+        const double head_top = 143, rows_top = head_top + 94.4, pitch = 68.5, bar_h = 67.4, rows_bottom = 830;
+        words(51, 194, "INSTALLED MODS", 47, VISE_TEXT_WEIGHT_BOLD, lk.text);
+        if (mod_count > 0) {
+            // How many are on and off, and how many changed, at the heading's right.
+            // (A mod that runs on its own is neither on nor off here.)
+            int on = 0, off = 0, edited = 0;
+            for (const ModRow& m : page.mods) {
+                if (m.kind != kOwnProgram)
+                    ++(m.want_on ? on : off);
+                edited += changed(m) ? 1 : 0;
+            }
+            const std::string counts = std::to_string(on) + " on  \xC2\xB7  " + std::to_string(off) + " off";
+            const std::string more = edited ? "  \xC2\xB7  " + std::to_string(edited) + " changed" : std::string();
+            const double cw = width_of(counts, 28, VISE_TEXT_WEIGHT_REGULAR);
+            const double mw = more.empty() ? 0.0 : width_of(more, 28, VISE_TEXT_WEIGHT_REGULAR);
+            const double cap = 194 + 0.526 * (47 - 28);   // on the heading's baseline
+            words(list_x1 - 24 - mw - cw, cap, counts, 28, VISE_TEXT_WEIGHT_REGULAR, alpha(lk.text, 0.7f));
+            if (!more.empty())
+                words(list_x1 - 24 - mw, cap, more, 28, VISE_TEXT_WEIGHT_REGULAR, lk.accent);
         }
-        if (!settings) {
-            double y = 271.8 + 60;
-            if (!m.about.empty())
-                y = lines_of(p0, y, m.about, 33.5, VISE_TEXT_WEIGHT_REGULAR, pw - 40, 3, 38.4, alpha(lk.text, 0.9f));
-            y += 22;
-            const double value_x = p0 + 190, fact_pitch = 46;
-            const auto fact = [&](const char* label, const std::string& value, Rgba c) {
-                words(p0, y + 0.526 * (28 - 23), label, 23, VISE_TEXT_WEIGHT_BOLD, alpha(lk.text, 0.55f));
-                const std::string v = one_line(value, 28, VISE_TEXT_WEIGHT_REGULAR, p1 - value_x);
-                words(value_x, y, v, 28, VISE_TEXT_WEIGHT_REGULAR, c);
-                const double top = y;
-                y += fact_pitch;
-                return std::make_pair(top, width_of(v, 28, VISE_TEXT_WEIGHT_REGULAR));
-            };
-            const Rgba plain = alpha(lk.text, 0.92f), faint = alpha(lk.text, 0.5f);
-            fact("VERSION", m.version.empty() ? "Unknown" : m.version, m.version.empty() ? faint : plain);
-            const std::string maker = maker_of(m.link);
-            fact("MADE BY", maker.empty() ? "Unknown" : maker, maker.empty() ? faint : plain);
-            fact("TYPE", kind_words(m.kind), plain);
-            const bool trouble = (m.want_on && m.on && !m.running) || m.files.empty();
-            fact("STATUS", status_words(m), trouble ? lk.accent : plain);
-            fact("SETTINGS FILE", m.file.empty() ? std::string("None") : utf8(leaf(m.file)), m.file.empty() ? faint : plain);
-            if (!m.needs.empty()) {
-                const ModRow* need = mod_named(page, m.needs);
-                const bool missing = m.want_on && (!need || !need->want_on);
-                fact("NEEDS", m.needs + (!need ? " (not installed)" : !need->want_on ? " (off)" : ""),
-                     missing ? lk.accent : plain);
-            }
-            if (m.link.empty()) {
-                fact("GITHUB", "Unknown", faint);
-            } else {
-                const auto [top, w] = fact("GITHUB", m.link, lk.accent);
-                paint.fill(box(value_x, top + 14.7 + 5, w, 2), alpha(lk.accent, 0.9f), 0.0f);
-                L.link = box(value_x - 6, top - 12, w + 12, 14.7 + 26);
-            }
-            if (page.mode == kList && !page.status.empty()) {
-                info_text = page.status;
-                info_tone = page.tone;
-            } else {
-                info_text = mod_words(m, page.pad);
-            }
-        } else {
-            // Its settings: the one highlighted white with its value at the
-            // right, a scrollbar right of them when they don't all fit, Ok and
-            // Cancel under them. The status lines say what the highlight does,
-            // or what was just done.
-            const double ix0 = p0, ix1 = p1, iw = pw;
-            const double kp = 50, kbar = 48, rows_y = 318, rows_end = 718;
-            const int rows = static_cast<int>(m.rows.size());
-            const int room = std::max(1, static_cast<int>((rows_end - rows_y) / kp));
-            if (rows > 0) {
-                page.row = std::clamp(page.row, 0, rows - 1);
-                const bool moved = page.row != page.row_fit;   // by the keys: the mouse picks rows in sight
-                if (page.row < page.row_top)
-                    page.row_top = page.row;
-                if (page.row >= page.row_top + room)
-                    page.row_top = page.row - room + 1;
-                // A heading right above the highlight shows with it.
-                if (moved && page.row_top == page.row && page.row > 0 &&
-                    m.rows[static_cast<std::size_t>(page.row - 1)].kind == Row::kHeading)
-                    page.row_top = page.row - 1;
-                page.row_fit = page.row;
-            }
-            page.row_top = std::clamp(page.row_top, 0, std::max(0, rows - room));
-            L.row_first = page.row_top;
-            for (int r = page.row_top; r < std::min(rows, page.row_top + room); ++r) {
-                const Row& row = m.rows[static_cast<std::size_t>(r)];
-                const double top = rows_y + (r - page.row_top) * kp;
-                const Box rb = box(ix0, top, iw, kbar);
-                L.rows.push_back(rb);
-                const double cap_top = top + (kbar - 15.8) / 2;
-                if (row.kind == Row::kHeading) {
-                    words(ix0 + 2, top + kbar - 13.2 - 8, one_line(caps_of(row.label), 25, VISE_TEXT_WEIGHT_BOLD, iw - 4),
-                          25, VISE_TEXT_WEIGHT_BOLD, lk.accent);
-                    paint.fill({X(ix0), Y(top + kp) - hair, iw * s, hair}, alpha(lk.accent, 0.35f), 0.0f);
-                    continue;
-                }
-                const bool lit = !page.on_buttons && r == page.row;
+        const int mod_room = std::max(1, static_cast<int>((rows_bottom - rows_top) / pitch));
+        page.mod = wrap_index(page.mod, std::max(mod_count, 1));
+        if (page.mod < page.mod_top)
+            page.mod_top = page.mod;
+        if (page.mod >= page.mod_top + mod_room)
+            page.mod_top = page.mod - mod_room + 1;
+        page.mod_top = std::clamp(page.mod_top, 0, std::max(0, mod_count - mod_room));
+        L.list = box(list_x0, rows_top, list_x1 - list_x0, mod_room * pitch);
+        L.mod_first = page.mod_top;
+        if (mod_count == 0)
+            words(text_x, rows_top + (pitch - 17.6) / 2, "No mods were found.", 33.5, VISE_TEXT_WEIGHT_REGULAR,
+                  alpha(lk.text, 0.6f));
+        for (int i = page.mod_top; i < std::min(mod_count, page.mod_top + mod_room); ++i) {
+            const ModRow& m = page.mods[static_cast<std::size_t>(i)];
+            const double top = rows_top + (i - page.mod_top) * pitch;
+            const bool here = i == page.mod;
+            const bool lit = here && page.mode == kList;   // white while the list has the highlight
+            const Box row = box(list_x0, top, list_x1 - list_x0, bar_h);
+            L.mod_rows.push_back(row);
+            if (here)
+                highlight(paint, row, lit ? 1.0f : lk.start ? 0.45f : 0.16f, s);
+            // The line under it; pink between the groups (on, then off), as they
+            // were when the page opened.
+            const bool split = i + 1 < mod_count && page.mods[static_cast<std::size_t>(i + 1)].group != m.group;
+            const double line = split ? 2 * hair : hair;
+            paint.fill({X(list_x0), Y(top + pitch) - line, (list_x1 - list_x0) * s, line},
+                       split ? lk.accent : alpha(lk.text, lk.start ? 0.12f : 0.2f), 0.0f);
+            // Its words: dark on the game's white highlight, white on the start
+            // menu's plum (its other rows dim).
+            const Rgba c = lit ? lk.lit : here ? lk.text : lk.dim;
+            // Its switch, at the right end (none for a mod that runs on its own).
+            const bool own = m.kind == kOwnProgram;
+            const double sw = 72, sh = 36, sx = list_x1 - 24 - sw, sy = top + (bar_h - sh) / 2;
+            const Box track = own ? Box{} : box(sx, sy, sw, sh);
+            L.switches.push_back(track);
+            const double knob = 28, inset = (sh - knob) / 2;
+            if (own) {
+                // (Its word stands there, below.)
+            } else if (m.want_on) {
+                paint.fill(track, lk.accent, static_cast<float>(sh / 2 * s));
+                paint.fill(box(sx + sw - inset - knob, sy + inset, knob, knob), lk.text,
+                           static_cast<float>(knob / 2 * s));
                 if (lit)
-                    highlight(paint, rb, 1.0f, s, 16.0);
-                paint.fill({X(ix0), Y(top + kp) - hair, iw * s, hair}, alpha(lk.text, lk.start ? 0.1f : 0.14f), 0.0f);
-                const Rgba c = lit ? lk.lit : lk.dim;
-                // The value at the right: a key in a cap (pink while the page
-                // waits for a new one), a choice or a number between arrows
-                // while highlighted, text dimmed.
-                double value_w = 0.0;
-                if (row.kind == Row::kKey) {
-                    const bool waiting = lit && page.capture;
-                    const std::string label =
-                        waiting ? std::string("Press a key")
-                                : one_line(shown(row, page.layouts), 25, VISE_TEXT_WEIGHT_SEMIBOLD, 240);
-                    const double lw = width_of(label, 25, VISE_TEXT_WEIGHT_SEMIBOLD);
-                    const double cw = std::max(40.0, lw + 26), ch = 36;
-                    const Box cap = box(ix1 - 10 - cw, top + (kbar - ch) / 2, cw, ch);
-                    // (The start menu's look: a light cap on its plum too.)
-                    const Rgba fill = waiting              ? lk.accent
-                                      : lit && !lk.start   ? kInk
-                                                           : alpha(lk.text, row.vk ? 0.92f : 0.35f);
-                    const Rgba ink = waiting || lk.start ? lk.ink : lit ? lk.text : kInk;
-                    paint.fill(cap, fill, static_cast<float>(5 * s));
-                    words(ix1 - 10 - cw + (cw - lw) / 2, top + (kbar - 13.2) / 2, label, 25, VISE_TEXT_WEIGHT_SEMIBOLD, ink);
-                    value_w = cw + 10;
-                } else if (row.kind == Row::kChoice || row.kind == Row::kNumber || row.kind == Row::kText ||
-                           (row.kind == Row::kInfo && !trim(row.text).empty())) {
-                    // A numbered choice with what its number means ("1 · clothes").
-                    std::string full = shown(row, page.layouts);
-                    if (row.kind == Row::kChoice && !is_toggle(row) && is_number(trim(row.text))) {
-                        if (const std::wstring meaning = meaning_of(row.notes, row.text); !meaning.empty())
-                            full += "  \xC2\xB7  " + utf8(meaning);
-                    }
-                    const std::string v = one_line(full, 28, VISE_TEXT_WEIGHT_REGULAR, 300);
-                    const bool arrows = lit && (row.kind == Row::kChoice || row.kind == Row::kNumber);
-                    const std::string t = arrows ? "\xE2\x80\xB9   " + v + "   \xE2\x80\xBA" : v;
-                    const double tw = width_of(t, 28, VISE_TEXT_WEIGHT_REGULAR);
-                    const Rgba vc = row.kind == Row::kText   ? alpha(c, 0.5f)
-                                    : row.kind == Row::kInfo ? alpha(c, 0.75f)
-                                    : lit                    ? lk.lit
-                                                             : alpha(lk.dim, 0.85f);
-                    words(ix1 - 14 - tw, top + (kbar - 14.7) / 2, t, 28, VISE_TEXT_WEIGHT_REGULAR, vc);
-                    value_w = tw + 14;
-                }
-                words(ix0 + 16, cap_top, one_line(row.label, 30, VISE_TEXT_WEIGHT_REGULAR, iw - 16 - value_w - 24), 30,
-                      VISE_TEXT_WEIGHT_REGULAR, c);
+                    paint.outline(track, alpha(lk.lit, 0.35f), static_cast<float>(sh / 2 * s), static_cast<float>(hair));
+            } else {
+                paint.fill(track, alpha(c, 0.22f), static_cast<float>(sh / 2 * s));
+                paint.fill(box(sx + inset, sy + inset, knob, knob), alpha(c, 0.85f), static_cast<float>(knob / 2 * s));
             }
-            // (The start menu's look: a little nearer, inside the details' box.)
-            L.row_bar = scrollbar(kRowBar, true, ix1 + (lk.start ? 12 : 22), rows_y, room * kp - (kp - kbar), page.row_top,
-                                  room, rows);
-            const double bw = 180, bh = 52, by = rows_y + room * kp + 24;
-            // (No "which of how many" left of Ok since 3.5.0, in either look:
-            // the user, "the settings panel count can go as well, and if it's
-            // in the startup manage mods settings page also, remove it". The
-            // scrollbar shows it.)
-            L.buttons.push_back(button(ix1 - 2 * bw - 20, by, bw, bh, "Ok", page.on_buttons && page.button == 0));
-            L.buttons.push_back(button(ix1 - bw, by, bw, bh, "Cancel", page.on_buttons && page.button == 1));
-            L.window = box(ix0, rows_y, ix1 + (lk.start ? 30 : 42) - ix0, by + bh - rows_y);
-            if (!page.status.empty()) {
-                info_text = page.status;
-                info_tone = page.tone;
-            } else if (page.on_buttons) {
-                info_text = page.button == 0 ? "Ok keeps the changes. They're saved when you leave Manage Mods."
-                                             : "Cancel drops the changes made since these settings opened.";
-            } else if (page.row >= 0 && page.row < rows) {
-                info_text = row_words(m, m.rows[static_cast<std::size_t>(page.row)]);
+            // Left of it: that it doesn't run, or still runs. (In its place, and
+            // quiet: that the mod runs on its own.)
+            double tag_w = 0.0;
+            if (const std::string tag = tag_of(m); !tag.empty()) {
+                const bool quiet = own && m.running;
+                const int32_t weight = quiet ? VISE_TEXT_WEIGHT_REGULAR : VISE_TEXT_WEIGHT_SEMIBOLD;
+                const double end = own ? list_x1 - 24 : sx - 20;
+                tag_w = width_of(tag, 26, weight);
+                words(end - tag_w, top + (bar_h - 13.7) / 2, tag, 26, weight,
+                      quiet ? alpha(c, 0.62f) : lit && !lk.start ? alpha(kInk, 0.8f) : lk.accent);
+                tag_w = sx - (end - tag_w);
+            }
+            // A dot: changed, not saved yet.
+            if (changed(m))
+                paint.fill(box(41, top + bar_h / 2 - 6, 12, 12), lit && !lk.start ? kInk : lk.accent, static_cast<float>(6 * s));
+            // Its name, then its version.
+            const std::string version = version_words(m.version);
+            const double version_w = version.empty() ? 0.0 : width_of(version, 26, VISE_TEXT_WEIGHT_REGULAR) + 14;
+            const double room = sx - 24 - tag_w - text_x;
+            const std::string name = one_line(m.name, 33.5, VISE_TEXT_WEIGHT_REGULAR, std::max(80.0, room - version_w));
+            const double name_w = width_of(name, 33.5, VISE_TEXT_WEIGHT_REGULAR);
+            const double name_cap = top + (pitch - 17.6) / 2;
+            words(text_x, name_cap, name, 33.5, VISE_TEXT_WEIGHT_REGULAR, m.want_on ? c : alpha(c, 0.6f));
+            if (!version.empty() && text_x + name_w + version_w <= sx - 24 - tag_w + 1)
+                words(text_x + name_w + 14, name_cap + 17.6 - 13.7, version, 26, VISE_TEXT_WEIGHT_REGULAR,
+                      alpha(c, m.want_on ? 0.62f : 0.45f));
+        }
+        // Its scrollbar, right of it, when it doesn't all fit.
+        L.mod_bar = scrollbar(kModBar, page.mode == kList, list_x1 + 24, rows_top, mod_room * pitch - (pitch - bar_h),
+                              page.mod_top, mod_room, mod_count);
+        // (No "which of how many" under the list since 3.5.0, in either look: the
+        // scrollbar shows it.)
+        // Whether a restart is needed, under the list. (The start menu's look: in a
+        // box with a coral left edge as wide as the list's.)
+        {
+            const double pitch_n = 34;
+            const auto lines = wrap(paint, any_changes(page) ? restart_words(page) : std::string(kNotice), px(26),
+                                    VISE_TEXT_WEIGHT_REGULAR, (list_x1 - 51) * s, 2);
+            const double top = lk.start ? foot_top + (62 - 0.526 * 26) / 2 : 926;
+            if (lk.start) {
+                const double tall = 62 + pitch_n * static_cast<double>(lines.empty() ? 0 : lines.size() - 1);
+                const Box d = dark_box(paint, box(17, foot_top, 1042 - 17, tall), hair, s, false);
+                paint.fill({d.x, d.y, std::max(1.0, std::round(4 * s)), d.h}, lk.accent, 0.0f);
+                L.notice = d;
+            } else {
+                paint.fill(box(36, top - 6, 4, pitch_n * static_cast<double>(lines.size()) - 4), lk.accent, 0.0f);
+                L.notice = box(36, top - 6, list_x1 - 36, pitch_n * static_cast<double>(lines.size()));
+            }
+            for (std::size_t i = 0; i < lines.size(); ++i)
+                words(51, top + pitch_n * static_cast<double>(i), lines[i], 26, VISE_TEXT_WEIGHT_REGULAR,
+                      alpha(lk.text, 0.8f));
+        }
+
+        // The highlighted mod: its name and a pink rule, its tabs (Info and
+        // Settings), under them its info (what it is, the facts, its GitHub page
+        // last) or its settings; then what A does or what was just done.
+        if (mod_count == 0) {
+            words(p0, 194, kTitle, 47, VISE_TEXT_WEIGHT_BOLD, lk.text);
+            rule(p0, 236.6, 235.5, 501);
+            lines_of(p0, 271.8, "Mods are looked for in " + folder_words(page.root) +
+                                    ", in the mods folder beside vodka.exe, and in VISE's plugins and scripts folders.",
+                     33.5, VISE_TEXT_WEIGHT_REGULAR, pw - 40, 6, 38.4, alpha(lk.text, 0.9f));
+            info_text = page.status;
+            info_tone = page.tone;
+        } else {
+            const ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
+            words(p0, 194, one_line(caps_of(m.name), 47, VISE_TEXT_WEIGHT_BOLD, pw), 47, VISE_TEXT_WEIGHT_BOLD, lk.text);
+            rule(p0, 236.6, 235.5, 501);
+            // Its tabs under its name, as the game's Settings tabs look: the one
+            // shown white with dark words, the other outlined (brighter under the
+            // mouse: a click shows it). Settings is greyed out for a mod without
+            // settings.
+            const bool settings = page.mode == kWindow;
+            {
+                const double tab_y = 258, tab_h = 40, tab_size = 24, tab_gap = 8, tab_pad = 22, tab_least = 130;
+                L.info_tab = tab(p0, tab_y, tab_h, tab_size, tab_pad, tab_least, kInfoTab, !settings, true,
+                                 page.tab_hover == kTabInfo);
+                L.settings_tab = tab(p0 + L.info_tab.w / s + tab_gap, tab_y, tab_h, tab_size, tab_pad, tab_least,
+                                     kSettingsTab, settings, has_rows(m), page.tab_hover == kTabSettings);
+            }
+            if (!settings) {
+                double y = 271.8 + 60;
+                if (!m.about.empty())
+                    y = lines_of(p0, y, m.about, 33.5, VISE_TEXT_WEIGHT_REGULAR, pw - 40, 3, 38.4, alpha(lk.text, 0.9f));
+                y += 22;
+                const double value_x = p0 + 190, fact_pitch = 46;
+                const auto fact = [&](const char* label, const std::string& value, Rgba c) {
+                    words(p0, y + 0.526 * (28 - 23), label, 23, VISE_TEXT_WEIGHT_BOLD, alpha(lk.text, 0.55f));
+                    const std::string v = one_line(value, 28, VISE_TEXT_WEIGHT_REGULAR, p1 - value_x);
+                    words(value_x, y, v, 28, VISE_TEXT_WEIGHT_REGULAR, c);
+                    const double top = y;
+                    y += fact_pitch;
+                    return std::make_pair(top, width_of(v, 28, VISE_TEXT_WEIGHT_REGULAR));
+                };
+                const Rgba plain = alpha(lk.text, 0.92f), faint = alpha(lk.text, 0.5f);
+                fact("VERSION", m.version.empty() ? "Unknown" : m.version, m.version.empty() ? faint : plain);
+                const std::string maker = maker_of(m.link);
+                fact("MADE BY", maker.empty() ? "Unknown" : maker, maker.empty() ? faint : plain);
+                fact("TYPE", kind_words(m.kind), plain);
+                const bool trouble =
+                    m.kind == kOwnProgram ? !m.running
+                                          : (m.want_on && m.on && !m.running) || m.files.empty() ||
+                                                (m.want_on == m.on && !m.mend && !odd_file(m).empty());
+                fact("STATUS", status_words(m, page.start), trouble ? lk.accent : plain);
+                fact("SETTINGS FILE", m.file.empty() ? std::string("None") : utf8(leaf(m.file)), m.file.empty() ? faint : plain);
+                if (!m.needs.empty()) {
+                    const ModRow* need = mod_named(page, m.needs);
+                    const bool missing = m.want_on && (!need || !need->want_on);
+                    fact("NEEDS", m.needs + (!need ? " (not installed)" : !need->want_on ? " (off)" : ""),
+                         missing ? lk.accent : plain);
+                }
+                if (m.link.empty()) {
+                    fact("GITHUB", "Unknown", faint);
+                } else {
+                    const auto [top, w] = fact("GITHUB", m.link, lk.accent);
+                    paint.fill(box(value_x, top + 14.7 + 5, w, 2), alpha(lk.accent, 0.9f), 0.0f);
+                    L.link = box(value_x - 6, top - 12, w + 12, 14.7 + 26);
+                }
+                if (page.mode == kList && !page.status.empty()) {
+                    info_text = page.status;
+                    info_tone = page.tone;
+                } else {
+                    info_text = mod_words(m);
+                }
+            } else {
+                // Its settings: the one highlighted white with its value at the
+                // right, a scrollbar right of them when they don't all fit, Ok and
+                // Cancel under them. The status lines say what the highlight does,
+                // or what was just done.
+                const double ix0 = p0, ix1 = p1;
+                const double kp = 50, kbar = 48, rows_y = 318, rows_end = 718;
+                const int rows = static_cast<int>(m.rows.size());
+                const int room = std::max(1, static_cast<int>((rows_end - rows_y) / kp));
+                // (The start menu's look: the scrollbar a little nearer, inside the details' box.)
+                setting_rows(m, {ix0, ix1, rows_y, kp, kbar, room, 16, 14, 10, 30, 15.8, 28, 14.7, 25, 13.2, 36,
+                                 ix1 + (lk.start ? 12 : 22)});
+                const double bw = 180, bh = 52, by = rows_y + room * kp + 24;
+                // (No "which of how many" left of Ok since 3.5.0, in either look:
+                // the scrollbar shows it.)
+                L.buttons.push_back(button(ix1 - 2 * bw - 20, by, bw, bh, "Ok", page.on_buttons && page.button == 0));
+                L.buttons.push_back(button(ix1 - bw, by, bw, bh, "Cancel", page.on_buttons && page.button == 1));
+                L.window = box(ix0, rows_y, ix1 + (lk.start ? 30 : 42) - ix0, by + bh - rows_y);
+                if (!page.status.empty()) {
+                    info_text = page.status;
+                    info_tone = page.tone;
+                } else if (page.on_buttons) {
+                    info_text = page.button == 0 ? "Ok keeps the changes. They're saved when you leave the Mods page."
+                                                 : "Cancel drops the changes made since these settings opened.";
+                } else if (page.row >= 0 && page.row < rows) {
+                    info_text = row_words(m, m.rows[static_cast<std::size_t>(page.row)]);
+                }
             }
         }
     }
@@ -9301,31 +11305,22 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
             words(p0, info_top + info_pitch * static_cast<double>(i), lines[i], 28, VISE_TEXT_WEIGHT_SEMIBOLD, c);
     }
 
-    // The question on the way out: what changed, Ok, Save & Restart, Cancel.
+    // The question on the way out: what changed, Ok, Save & Restart, Cancel (its keys below, with the page's).
     if (page.mode == kLeave) {
-        paint.fill(screen, {0.0f, 0.0f, 0.0f, 0.55f}, 0.0f);
-        const double qx0 = 510, qx1 = 1410, qy0 = 270, qy1 = 810;
-        L.window = box(qx0, qy0, qx1 - qx0, qy1 - qy0);
-        const float round = lk.start ? 0.0f : static_cast<float>(10 * s);
-        paint.fill(L.window, lk.sheet, round);
-        paint.outline(L.window, alpha(lk.accent, lk.start ? 0.6f : 0.5f), round,
-                      static_cast<float>(std::max(1.0, (lk.start ? 1.5 : 2.0) * s)));
-        const double ix0 = 550, iw = qx1 - 40 - ix0;
-        words(ix0, 318, "LEAVE MANAGE MODS?", 40, VISE_TEXT_WEIGHT_BOLD, lk.text);
-        rule(ix0, 354, 235.5, 400);
-        double y = lines_of(ix0, 392, changes_words(page), 28, VISE_TEXT_WEIGHT_REGULAR, iw, 4, 38, lk.text);
-        lines_of(ix0, y + 6,
-                 change_count(page) == 1 ? "A game restart is required for the change to take effect."
-                                         : "A game restart is required for the changes to take effect.",
-                 28, VISE_TEXT_WEIGHT_REGULAR, iw, 2, 38, alpha(lk.text, 0.7f));
-        const double bw = 250, bh = 58, gap = 25, by = 628;
-        const char* labels[] = {"Ok", "Save & Restart", "Cancel"};
-        for (int j = 0; j < 3; ++j)
-            L.buttons.push_back(button(ix0 + 10 + j * (bw + gap), by, bw, bh, labels[j], page.button == j));
-        if (!page.status.empty() && page.tone == kWarn)
-            lines_of(ix0, 724, page.status, 26, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 34, lk.accent);
-        else
-            lines_of(ix0, 724, leave_words(page.button, page.start), 26, VISE_TEXT_WEIGHT_REGULAR, iw, 2, 34, alpha(lk.text, 0.75f));
+        const bool failed = !page.status.empty() && page.tone == kWarn;
+        std::vector<AskLine> under;
+        for (int j = 0; j < 3; ++j) {
+            if (failed)
+                under.push_back({page.status, VISE_TEXT_WEIGHT_SEMIBOLD, lk.accent, 3});
+            else
+                under.push_back({leave_words(j, page.start, waits_of(page)), VISE_TEXT_WEIGHT_REGULAR, alpha(lk.text, 0.75f), 3});
+        }
+        const Asked asked = draw_question(paint, W, H, "LEAVE MODS?",
+                                          {{changes_words(page), VISE_TEXT_WEIGHT_REGULAR, lk.text, 5},
+                                           {restart_words(page), VISE_TEXT_WEIGHT_REGULAR, alpha(lk.text, 0.7f), 3}},
+                                          {"Ok", "Save & Restart", "Cancel"}, page.button, under);
+        L.window = asked.window;
+        L.buttons = asked.buttons;
     }
 
     // The button hints, bottom right: the buttons in an outlined cap, then
@@ -9335,10 +11330,10 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
         int act;
     };
     std::vector<Hint> hints;
-    // The buttons of what is used now: the pad's, or the keyboard's.
-    const std::string accept = page.pad ? "A" : "Enter";
-    const std::string back = page.pad ? std::string("B") : page.back_key;
-    const std::string extra = page.pad ? "X" : "Space";
+    const std::string accept = page.accept_key, extra = page.extra_key;
+    // In the pause menu, where a mod has the game's keys: Back by the key the game's own hint has for it (3.10.0).
+    const bool as_the_game = (page.alone || (page.keeps_keys && !page.start)) && !page.first_back.empty();
+    const std::string back = as_the_game ? page.first_back : page.back_key;
     const Hint move{"Up / Down", "Move", -1}, sides{"Left / Right", "Change", -1}, choose{"Left / Right", "Choose", -1};
     if (mod_count == 0) {
         hints = {{back, "Back", kBack}};
@@ -9347,7 +11342,7 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
     } else if (page.mode == kWindow) {
         const ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
         if (page.capture) {
-            hints = {{back, "Cancel", kBack}};
+            hints = {{stays_key(page), "Cancel", kBack}};
         } else if (page.on_buttons) {
             hints = {choose, {accept, "Press", kAccept}, {back, "Cancel", kBack}};
         } else {
@@ -9355,12 +11350,20 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
                                        ? m.rows[static_cast<std::size_t>(page.row)].kind
                                        : Row::kText;
             hints = {move};
+            // (3.9.0: from heading to heading, in a list many times as long as its place.)
+            if (!page.alone && L.row_bar.room > 0 && L.row_bar.count >= 4 * L.row_bar.room &&
+                std::count_if(m.rows.begin(), m.rows.end(), [](const Row& r) { return r.kind == Row::kHeading; }) > 1)
+                hints.push_back({"PgUp / PgDn", "Heading", -1});
             switch (kind) {
-            case Row::kKey:
+            case Row::kKey: {
+                const Row& row = m.rows[static_cast<std::size_t>(page.row)];
                 hints.push_back({accept, "Change", kAccept});
-                if (m.rows[static_cast<std::size_t>(page.row)].declared)
+                if (row.declared && !extra.empty())
                     hints.push_back({extra, "Default", kExtra});
+                if (can_clear(row) && !keyless(row))
+                    hints.push_back({"Del", "No key", kClear});
                 break;
+            }
             case Row::kChoice:
             case Row::kNumber: hints.push_back(sides); break;
             case Row::kDefaults: hints.push_back({accept, "Restore", kAccept}); break;
@@ -9377,12 +11380,9 @@ PageLayout draw_page(const Painter& paint, float W, float H, Page& page, double 
         hints = {move};
         if (has_rows(m))
             hints.push_back({accept, "Settings", kAccept});
-        if (!m.files.empty())
+        if (!m.files.empty() && !extra.empty())
             hints.push_back({extra, "On / Off", kExtra});
-        // With the keyboard and the mouse, the GitHub page is a click on its
-        // link: only the pad's Y is named.
-        if (!m.link.empty() && page.pad)
-            hints.push_back({"Y", "GitHub", kAlt});
+        // (Its GitHub page is a click on its link.)
         hints.push_back({back, "Back", kBack});
     }
     // (3.5.0: none when Start Menu asks for none, Open's flag 2. The start
@@ -9482,18 +11482,18 @@ bool scroll_list(Page& page, const PageLayout& L, int top, bool point, double x,
     if (page.mode != kWindow)
         return false;
     const ModRow& m = page.mods[static_cast<std::size_t>(wrap_index(page.mod, static_cast<int>(page.mods.size())))];
-    const int rows = static_cast<int>(m.rows.size());
+    const Span span = shown_span(page, m);
     const ScrollBar& b = L.row_bar;
-    if (b.room <= 0 || b.count <= b.room || b.count != rows)
+    if (b.room <= 0 || b.count <= b.room || b.count != span.to - span.from)
         return false;
-    top = std::clamp(top, 0, rows - b.room);
+    top = std::clamp(top, span.from, span.to - b.room);
     if (top == page.row_top)
         return false;
     page.row_top = top;
     int pick = -1;
     for (std::size_t i = 0; point && i < L.rows.size(); ++i) {
         const int r = top + static_cast<int>(i);
-        if (hit(L.rows[i], x, y) && r < rows && selectable(m.rows[static_cast<std::size_t>(r)]))
+        if (hit(L.rows[i], x, y) && r < span.to && selectable(m.rows[static_cast<std::size_t>(r)]))
             pick = r;
     }
     if (pick >= 0) {
@@ -9504,7 +11504,7 @@ bool scroll_list(Page& page, const PageLayout& L, int top, bool point, double x,
         const bool above = page.row < top;
         for (int k = 0; k < b.room && pick < 0; ++k) {
             const int r = above ? top + k : top + b.room - 1 - k;
-            if (r >= 0 && r < rows && selectable(m.rows[static_cast<std::size_t>(r)]))
+            if (r >= span.from && r < span.to && selectable(m.rows[static_cast<std::size_t>(r)]))
                 pick = r;
         }
         if (pick >= 0)
@@ -9527,17 +11527,20 @@ void page_drag(Page& page, const PageLayout& L, double y)
     }
     const double span = b.track.h - b.thumb.h;
     const double at = span > 0.0 ? std::clamp((y - page.drag_grab - b.track.y) / span, 0.0, 1.0) : 0.0;
-    scroll_list(page, L, static_cast<int>(std::lround(at * (b.count - b.room))), false, 0.0, 0.0);
+    scroll_list(page, L, b.from + static_cast<int>(std::lround(at * (b.count - b.room))), false, 0.0, 0.0);
 }
 
 // The mouse's wheel turned `notches` (away from you: more than 0; up the
 // list) with the mouse at x, y (`point` false: not over the page): the list
-// in front moves a row a notch. With a mod's settings shown, the wheel over
-// the mod list beside them moves nothing.
+// in front moves a row a notch, three in a long one (3.9.0: a mod with a hundred
+// keys). With a mod's settings shown, the wheel over the mod list beside them
+// moves nothing.
 void page_wheel(Page& page, const PageLayout& L, int notches, bool point, double x, double y)
 {
     if (notches == 0 || page.capture || page.mods.empty() || page.drag != kNoBar)
         return;
+    if (page.mode == kWindow && L.row_bar.count > 80)
+        notches *= 3;
     if (page.mode == kList)
         scroll_list(page, L, page.mod_top - notches, point, x, y);
     else if (page.mode == kWindow && !(point && hit(L.list, x, y)))
@@ -9557,6 +11560,11 @@ void page_hover(Page& page, const PageLayout& L, double x, double y)
     page.tab_hover = kNoTab;
     if ((page.mode == kList || page.mode == kWindow) && !page.mods.empty() && !page.capture)
         page.tab_hover = hit(L.info_tab, x, y) ? kTabInfo : hit(L.settings_tab, x, y) ? kTabSettings : kNoTab;
+    page.part_hover = -1;   // (a mod's own page has other tabs: 3.10.0)
+    for (const auto& [b, part] : L.parts) {
+        if (!page.capture && hit(b, x, y))
+            page.part_hover = part;
+    }
     if (page.capture || page.mods.empty())
         return;
     if (page.mode == kLeave) {
@@ -9568,9 +11576,10 @@ void page_hover(Page& page, const PageLayout& L, double x, double y)
     }
     if (page.mode == kWindow) {
         const ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
+        const Span span = shown_span(page, m);   // (a key may have changed the tab since it was drawn)
         for (std::size_t i = 0; i < L.rows.size(); ++i) {
             const std::size_t r = static_cast<std::size_t>(L.row_first) + i;
-            if (hit(L.rows[i], x, y) && r < m.rows.size() && selectable(m.rows[r])) {
+            if (hit(L.rows[i], x, y) && r < m.rows.size() && in_span(span, static_cast<int>(r)) && selectable(m.rows[r])) {
                 page.row = static_cast<int>(r);
                 page.row_fit = page.row;   // in sight: the list stays put
                 page.on_buttons = false;
@@ -9599,12 +11608,26 @@ void page_hover(Page& page, const PageLayout& L, double x, double y)
 // does what it says).
 void page_click(Page& page, const PageLayout& L, double x, double y, bool right_button, Env& env, double now)
 {
+    if (waits_for_any(page)) {
+        // The new key (3.9.0), but on Cancel at the foot.
+        for (const auto& [b, act] : L.hint_boxes) {
+            if (!right_button && act == kBack && hit(b, x, y)) {
+                page_act(page, kBack, env, now);
+                return;
+            }
+        }
+        wait_mouse(page, right_button != page.mouse_swapped ? VK_RBUTTON : VK_LBUTTON, env, now);
+        return;
+    }
+    page.click_at = now;
     if (right_button) {
         page_act(page, kBack, env, now);
         return;
     }
+    if (just_opened(page, now))
+        return;
     if (page.capture)
-        return;   // a mouse button is no key for a mod
+        return;   // a mouse button is no key for a mod (but for one that takes any)
     // A scrollbar: held, the list goes with it (taken off its thumb, the
     // thumb first jumps to the mouse).
     if (!page.mods.empty() && (page.mode == kList || page.mode == kWindow)) {
@@ -9649,9 +11672,17 @@ void page_click(Page& page, const PageLayout& L, double x, double y, bool right_
             }
         }
         const ModRow& m = page.mods[static_cast<std::size_t>(page.mod)];
+        for (const auto& [b, part] : L.parts) {
+            if (!hit(b, x, y))
+                continue;
+            if (const auto parts = parts_of(m); part < static_cast<int>(parts.size()) && part != part_at(parts, page.row))
+                show_part(page, parts[static_cast<std::size_t>(part)]);
+            return;
+        }
+        const Span span = shown_span(page, m);
         for (std::size_t i = 0; i < L.rows.size(); ++i) {
             const std::size_t r = static_cast<std::size_t>(L.row_first) + i;
-            if (hit(L.rows[i], x, y) && r < m.rows.size() && selectable(m.rows[r])) {
+            if (hit(L.rows[i], x, y) && r < m.rows.size() && in_span(span, static_cast<int>(r)) && selectable(m.rows[r])) {
                 page.row = static_cast<int>(r);
                 page.row_fit = page.row;
                 page.on_buttons = false;
@@ -9714,7 +11745,8 @@ namespace {
 // the game's menus answer, then the arrows, Enter, Space, Esc and Backspace
 // where VODKA gives them nothing. A Menu key (Esc under VODKA) closes the
 // page: the game closes its pause menu on that button even while the page is
-// up.
+// up. Delete, PgUp and PgDn are the page's own (3.9.0); LB and RB, the menus'
+// tabs, do what those two do, with the keys that do nothing else here (3.10.0).
 std::vector<std::pair<uint32_t, Act>> menu_keys(const std::vector<Control>& controls)
 {
     std::vector<std::pair<uint32_t, Act>> keys;
@@ -9736,21 +11768,29 @@ std::vector<std::pair<uint32_t, Act>> menu_keys(const std::vector<Control>& cont
     }
     const std::pair<uint32_t, Act> plain[] = {{VK_UP, kUp},       {VK_DOWN, kDown},     {VK_LEFT, kLeft},
                                               {VK_RIGHT, kRight}, {VK_RETURN, kAccept}, {VK_SPACE, kExtra},
-                                              {VK_ESCAPE, kBack}, {VK_BACK, kBack}};
+                                              {VK_ESCAPE, kBack}, {VK_BACK, kBack},     {VK_DELETE, kClear},
+                                              {VK_PRIOR, kPartUp}, {VK_NEXT, kPartDown}};
     for (const auto& k : plain)
         add(k.first, k.second);
+    for (const Control& c : controls) {
+        if (c.name == L"lb" || c.name == L"rb")
+            add(c.vk, c.name == L"lb" ? kPartUp : kPartDown);
+    }
     return keys;
 }
 
 // The keyboard's Back key, as the page names it: Esc, unless Esc closes the
-// page (VODKA's Menu key); then Backspace.
-std::string back_key_name(const std::vector<std::pair<uint32_t, Act>>& keys)
+// page (VODKA's Menu key); then Backspace; or else (a mod has VODKA's place;
+// 3.9.0) the first key that goes back. The mouse's right button always does.
+std::string back_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, const std::vector<HKL>& layouts = {})
 {
-    for (const auto& k : keys) {
-        if (k.first == VK_ESCAPE)
-            return k.second == kBack ? "Esc" : "Backspace";
+    for (const uint32_t vk : {static_cast<uint32_t>(VK_ESCAPE), static_cast<uint32_t>(VK_BACK), 0u}) {
+        for (const auto& k : keys) {
+            if (k.second == kBack && (k.first == vk || !vk))
+                return key_cap(k.first, layouts);
+        }
     }
-    return "Esc";
+    return "Right Mouse";
 }
 
 // The keyboard's key for Y (VODKA's), as the page names it ("F"); empty: none.
@@ -9763,15 +11803,214 @@ std::string alt_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, cons
     return {};
 }
 
-// Left and right Shift, Ctrl and Alt as one key each (as bindings.ini names them).
-uint32_t plain_vk(uint32_t vk)
+// The keyboard's key for `act`, as the page names it: `usual` where that one
+// does it (Enter, Space), else the first that does; none: `without` (3.9.0).
+std::string act_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, Act act, uint32_t usual,
+                         const std::vector<HKL>& layouts, const char* without = "")
 {
-    switch (vk) {
-    case VK_LSHIFT: case VK_RSHIFT: return VK_SHIFT;
-    case VK_LCONTROL: case VK_RCONTROL: return VK_CONTROL;
-    case VK_LMENU: case VK_RMENU: return VK_MENU;
-    default: return vk;
+    std::string first;
+    for (const auto& k : keys) {
+        if (k.second != act)
+            continue;
+        if (k.first == usual)
+            return key_cap(usual, layouts);
+        if (first.empty())
+            first = key_cap(k.first, layouts);
     }
+    return first.empty() ? without : first;
+}
+
+// How the page names the keys that work it.
+// The key for the tab before or after: the menus' own, else PgUp or PgDn (3.10.0).
+std::string tab_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, Act act, const std::vector<HKL>& layouts)
+{
+    std::string name;
+    for (const auto& k : keys) {
+        if (k.second != act)
+            continue;
+        name = key_cap(k.first, layouts);
+        if (k.first != VK_PRIOR && k.first != VK_NEXT)
+            break;
+    }
+    return name;
+}
+
+// The first key for Back: the one the game's own menus name where a mod has their keys (3.10.0).
+std::string first_back_name(const std::vector<std::pair<uint32_t, Act>>& keys, const std::vector<HKL>& layouts)
+{
+    const auto back = std::find_if(keys.begin(), keys.end(), [](const auto& k) { return k.second == kBack; });
+    return back == keys.end() ? std::string() : key_cap(back->first, layouts);
+}
+
+// Back's name in Quit's popup: where a mod has the game's keys (`by_mod`) the pause menu's own, else as on the pages.
+std::string quit_back_name(const std::vector<std::pair<uint32_t, Act>>& keys, const std::vector<HKL>& layouts, bool by_mod)
+{
+    const std::string first = by_mod ? first_back_name(keys, layouts) : std::string();
+    return first.empty() ? back_key_name(keys, layouts) : first;
+}
+
+void name_keys(Page& page, const std::vector<std::pair<uint32_t, Act>>& keys)
+{
+    page.tab_keys[0] = tab_key_name(keys, kPartUp, page.layouts);
+    page.tab_keys[1] = tab_key_name(keys, kPartDown, page.layouts);
+    page.first_back = first_back_name(keys, page.layouts);
+    page.back_key = back_key_name(keys, page.layouts);
+    page.alt_key = alt_key_name(keys, page.layouts);
+    page.accept_key = act_key_name(keys, kAccept, VK_RETURN, page.layouts, "Left Mouse");
+    page.extra_key = act_key_name(keys, kExtra, VK_SPACE, page.layouts);
+}
+
+// ----------------------------------- a mod in VODKA's place (3.9.0) ----
+//
+// A mod can have the game's keys itself, VODKA's own keyboard mode off (that
+// doesn't change bindings.ini). It says so in its modsettings.ini's [mod], with
+// the settings that stand for the buttons the menus know, as bindings.ini names
+// those:
+//
+//   menu_keys=A menu_confirm menu_confirm_2, B menu_back, X option, Menu pause
+//   esc_back=esc_goes_back     ; the switch that makes Esc go back (B)
+//
+// While it runs the page and Quit answer these keys, as the game's menus do.
+// With nothing at all for Menu it is Esc (the pause menu always has a key).
+struct ModControls {
+    std::string mod;                 // the mod's name; empty: none runs that has VODKA's place
+    std::vector<Control> controls;   // its keys for the menus' buttons
+};
+
+// `runs`: whether the mod of a folder of the mods folder (by its name) runs.
+ModControls mod_controls(const std::wstring& root, const Env& env, const std::function<bool(const std::wstring&)>& runs)
+{
+    ModControls out;
+    if (root.empty() || !env.list || !env.read)
+        return out;
+    for (const auto& [name, is_folder] : env.list(root)) {
+        const std::wstring folder = root + L"\\" + name;
+        const auto bytes = is_folder ? env.read(folder + L"\\modsettings.ini") : std::nullopt;
+        if (!bytes || bytes->find("menu_keys") == std::string::npos)
+            continue;
+        const Pairs lines = read_pairs(*bytes);
+        const std::vector<std::wstring> groups = split_list(lookup(lines, L"menu_keys"));
+        if (groups.empty() || !runs(name))
+            continue;
+        const ModInfo info = read_mod_info(*bytes);
+        const FileValues values(info.file.empty()           ? std::nullopt
+                                : is_full_path(info.file) ? env.read(info.file)
+                                                          : env.read(folder + L"\\" + info.file));
+        const auto default_of = [&](const std::wstring& id) {
+            for (const KeyInfo& k : info.keys) {
+                if (same_word(from_utf8(k.id), id))
+                    return k.default_text;
+            }
+            return std::wstring();
+        };
+        const auto value_of = [&](const std::wstring& id) { return values.last(id).value_or(default_of(id)); };
+        const std::wstring how = lookup(lines, L"keys");
+        const KeyCodes codes = key_codes(how);
+        bool menu = false;   // something is there for Menu
+        const auto add = [&](const std::wstring& button, uint32_t vk) {
+            menu = menu || same_word(button, L"menu");
+            // (The page and Quit take the keyboard's: a mouse button for a menu is the mod's own to press.)
+            if (vk > VK_XBUTTON2 && vk < 0xFFu)
+                out.controls.push_back({plain_vk(vk), action_words(button), lower(button)});
+        };
+        for (const std::wstring& group : groups) {
+            const std::vector<std::wstring> words = pieces(group, L" \t");
+            for (std::size_t i = 1; i < words.size(); ++i) {
+                uint32_t vk = 0, held = 0;
+                if (any_keys(how)) {
+                    const std::wstring text = value_of(words[i]);
+                    // (No word for a key: such a mod goes by its default then.)
+                    vk = any_key(any_key(text) || says_no_key(text) ? text : default_of(words[i]));
+                }
+                else if (codes)
+                    read_code(value_of(words[i]), codes, vk, held);
+                else
+                    read_key(value_of(words[i]), env.layouts, vk, held);
+                if (vk && !held)
+                    add(words[0], vk);
+            }
+        }
+        const std::wstring back = lookup(lines, L"esc_back"), on = back.empty() ? std::wstring() : lower(trim(value_of(back)));
+        if (on == L"1" || on == L"on" || on == L"yes" || on == L"true") {
+            out.controls.erase(std::remove_if(out.controls.begin(), out.controls.end(),
+                                              [](const Control& c) { return c.vk == VK_ESCAPE; }),
+                               out.controls.end());
+            add(L"B", VK_ESCAPE);
+        } else if (!menu) {
+            add(L"Menu", VK_ESCAPE);
+        }
+        out.mod = info.name.empty() ? utf8(name) : info.name;
+        return out;
+    }
+    return out;
+}
+
+// The keys of the menus' buttons: that mod's, else VODKA's.
+const std::vector<Control>& menus_controls(const Env& env)
+{
+    return env.keys_by.empty() ? env.controls : env.menus;
+}
+
+// ----------------------- a mod's own line in the pause menu (3.10.0) ----
+//
+// A mod can have a line of its own in the pause menu, above Manage Mods, that
+// opens its settings by themselves (Page::alone). Its modsettings.ini's [mod]
+// says what the line is called:
+//
+//   pause_menu=Keybinds
+//
+// VISE has room for four lines of all its plugins together, two of them this
+// one's: the first mod that asks has one, while it runs.
+struct OwnLine {
+    std::wstring folder;   // the mod's folder in the mods folder, its name; empty: no mod's
+    std::string mod;       // the mod's name
+    std::string label;     // what the line says
+};
+
+// Whether a line can be called that: up to 24 characters, not as this plugin's own two (or this mod).
+bool line_label(const std::wstring& text)
+{
+    return !text.empty() && text.size() <= 24 && !same_word(text, from_utf8(kRowLabel)) && !same_word(text, L"Quit") &&
+           !same_word(text, L"Manage Mods") && std::none_of(text.begin(), text.end(), [](wchar_t c) { return c < L' '; });
+}
+
+// The mods that ask for one, by their modsettings.ini, whether they run or not. Not to be looked up before the game has
+// loaded: a mod can write that file itself, at its own first start.
+std::vector<OwnLine> lines_asked(const std::wstring& root, const Env& env)
+{
+    std::vector<OwnLine> out;
+    if (root.empty() || !env.list || !env.read)
+        return out;
+    for (const auto& [name, is_folder] : env.list(root)) {
+        const auto bytes = is_folder ? env.read(root + L"\\" + name + L"\\modsettings.ini") : std::nullopt;
+        if (!bytes || bytes->find("pause_menu") == std::string::npos)
+            continue;
+        const std::wstring label = trim(lookup(read_pairs(*bytes), L"pause_menu"));
+        if (label.empty())
+            continue;
+        const std::string called = read_mod_info(*bytes).name;
+        out.push_back({name, called.empty() ? utf8(name) : called, utf8(label)});
+    }
+    return out;
+}
+
+// The one of them that gets it: the first that runs. `runs` as for mod_controls; `log`: what is said of one that gets none.
+OwnLine own_line(const std::vector<OwnLine>& asked, const std::function<bool(const std::wstring&)>& runs,
+                 const std::function<void(const std::string&)>& log)
+{
+    OwnLine out;
+    for (const OwnLine& one : asked) {
+        if (!runs(one.folder))
+            continue;
+        if (!line_label(from_utf8(one.label)))
+            log(one.mod + " can't have the line \"" + one.label + "\" in the pause menu (24 characters at most, and none "
+                          "that is there already)");
+        else if (!out.folder.empty())
+            log(one.mod + " asks for a line in the pause menu too: there is room for one, and " + out.mod + " has it");
+        else
+            out = one;
+    }
+    return out;
 }
 
 // ------------------------------------------------------ the restart ----
@@ -9978,10 +12217,11 @@ bool vodka_settings_in(HWND game)
 } // namespace
 namespace {
 
-// ------------------------------------------------- Save & Quit (3.2.0) ----
+// ----------------------------------------- Quit (3.2.0; Save & Quit) ----
 //
-// A second row in the pause menu, right below Manage Mods: "Save & Quit". It
-// saves the game where the player is, then closes the game. The game's
+// A second row in the pause menu, right below Manage Mods: "Quit" (named
+// "Save & Quit" until 3.7.0, as its popup's first button still is). It saves
+// the game where the player is, then closes the game. The game's
 // functions (natives) run on VISE's script tick only, and the game ticks no
 // script while the pause menu is up, so:
 //  - While the game runs, the tick reads a few times a second whether the
@@ -9989,18 +12229,19 @@ namespace {
 //    arrested, the police aren't after them, nobody is fighting them, no
 //    mission is on, no cutscene plays and no save is under way. The reading
 //    from just before the pause menu opened is the one the row goes by.
-//    (Whether the player has control isn't asked: in game, 2026-12-20,
+//    (Whether the player has control isn't asked: in the game
 //    PLAYER::IS_PLAYER_CONTROL_ON read "no control" all through free roam,
 //    and the game made its own autosave then.)
 //  - Picked when the game can't save, the row's popup says so and why, and
 //    what to do ("Move to a peaceful area to be able to save"), with Ok.
-//  - Picked when it can, the popup asks first: Save & Quit or Cancel. Save &
-//    Quit closes the pause menu: VODKA's Menu key (Esc) is pressed for the
-//    game. That needs the game's window in front (keys go to the window in
-//    front); when it isn't, or the pause menu stays, the popup asks for the
-//    pause menu to be closed, and B still cancels. Once the game runs again
-//    the tick reads once more and asks the game for its own free-roam save
-//    (MISC::_REQUEST_SCRIPT_SAVE, what its autosave asks for).
+//  - Picked when it can, the popup asks first: Save & Quit, Quit without
+//    saving or Cancel. Save & Quit closes the pause menu: VODKA's Menu key
+//    (Esc) is pressed for the game. That needs the game's window in front
+//    (keys go to the window in front); when it isn't, or the pause menu
+//    stays, the popup asks for the pause menu to be closed, and B still
+//    cancels. Once the game runs again the tick reads once more and asks the
+//    game for its own free-roam save (MISC::_REQUEST_SCRIPT_SAVE, what its
+//    autosave asks for).
 //  - The game closes once the save is on disk: a new version folder in the
 //    autosave's container (SARC0015~...) in VODKA's saves folder, its files
 //    the same size for a second. It closes the way its window's close button
@@ -10010,20 +12251,33 @@ namespace {
 //  - The game didn't take the save, can't save after all, or nothing reached
 //    the disk within 20 seconds of play: a note says so for a while at the top
 //    of the screen, and the game goes on.
-//  - Quit anyway: where the game can't save, the popup offers it beside Ok,
-//    saying "The game will not be saved."; after a try that didn't save, the
-//    next pick offers it beside Save & Quit and Cancel. It tells the game's
-//    window to close at once, from the pause menu: VODKA ends the game, and
-//    nothing is saved (seen in game, 2026-12-20: a close from the pause menu
-//    wrote no save). The popup stays up while the game ends; still there 10
-//    seconds on, it says the game didn't close, with Ok.
+//  - Quit without saving: between Save & Quit and Cancel, always (3.6.0;
+//    before, only after a try that didn't save). The autosaves the game made
+//    in this run are ignored (3.7.0): the next start goes on from the save
+//    from before them; the popup says which ("this run's autosaves", below).
+//    Then it tells the game's window to close at once, from the pause menu:
+//    VODKA ends the game, and nothing is saved (seen in the game: a
+//    close from the pause menu wrote no save). The popup stays up while the
+//    game ends; still there 10 seconds on, it says the game didn't close,
+//    with Ok.
+//  - Quit anyway: where the game can't save, beside Ok. It closes the game
+//    the same way and keeps the last autosave; when there are autosaves of
+//    this run to ignore, Quit without saving is there too. After a try that
+//    didn't save, it takes Cancel's place then (B still goes back).
 
-constexpr char kQuitLabel[] = "Save & Quit";
+constexpr char kQuitLabel[] = "Quit";
+constexpr char kQuitLabelBefore[] = "Save & Quit";   // up to 3.6.0, and where another plugin has a row "Quit"
+// What becomes of the autosaves, in the popup while the game closes:
+constexpr char kClosingKept[] = "The last autosave is kept.";
+constexpr char kClosingIgnored[] = "This run's autosaves are ignored.";
+constexpr char kClosingNextStart[] = "This run's autosaves couldn't be ignored yet. The next start tries again.";
+constexpr char kClosingNotIgnored[] = "This run's autosaves couldn't be ignored: the last one is kept.";
 constexpr double kQuitSaveWait = 20.0;      // seconds of play for the save to reach the disk
 constexpr double kQuitSteady = 1.0;         // the new save's files keep their size this long
 constexpr double kQuitNoteTime = 9.0;       // a "couldn't save" note stays this long
 constexpr double kQuitAskClose = 1.5;       // then the popup asks for the pause menu to be closed
-constexpr double kQuitCloseWait = 10.0;     // Quit anyway: the game is gone by then, or the popup says it isn't
+constexpr double kQuitByHand = 60.0;        // the note that asks for it, where no key can be pressed for it, stays that long (3.9.0)
+constexpr double kQuitCloseWait = 10.0;     // quitting without saving: the game is gone by then, or the popup says it isn't
 
 // What the tick read about the player, while the game ran.
 struct SaveCheck {
@@ -10048,7 +12302,7 @@ struct Refusal {
 std::optional<Refusal> save_refusal(const SaveCheck& c)
 {
     if (!c.have)
-        return Refusal{"Save & Quit hasn't seen the game play yet.", "Play a moment, then try again."};
+        return Refusal{"The game hasn't been running long enough yet.", "Play a moment, then try again."};
     if (!c.player)
         return Refusal{"The player isn't in the world yet.", "Wait until you can play, then try again."};
     if (c.dead)
@@ -10083,14 +12337,14 @@ std::string check_words(const SaveCheck& c)
 
 enum QuitStage {
     kQuitOff = 0,     // nothing up
-    kQuitAsk,         // the popup, in the pause menu: Save & Quit or Cancel
+    kQuitAsk,         // the popup, in the pause menu: Save & Quit, Quit without saving or Cancel
     kQuitRefused,     // the popup, in the pause menu: the game can't save now, Ok
     kQuitLeaving,     // closed: the pause menu gets its buttons once the keys are let go
     kQuitResuming,    // Save & Quit: the pause menu closes (its Menu key was pressed for the game)
     kQuitSaving,      // the game runs: the save was asked for, and is awaited on disk
     kQuitClosing,     // saved: the game closes
     kQuitFailed,      // not saved: a note says why a while; the game goes on
-    kQuitQuitting,    // Quit anyway: the game's window was told to close (no save)
+    kQuitQuitting,    // Quit without saving, Quit anyway: the game's window was told to close (no save)
 };
 
 const char* stage_name(QuitStage stage)
@@ -10114,23 +12368,32 @@ enum QuitDo {
     kQuitStay = 0,    // nothing more (a button highlighted, nothing)
     kQuitGoSave,      // Save & Quit pressed
     kQuitGoBack,      // back to the pause menu (Ok, Cancel, B; Menu too: the game closes its pause menu on it)
-    kQuitGoQuit,      // Quit anyway pressed: the game closes without saving
+    kQuitGoQuit,      // Quit anyway pressed: the game closes without saving, its last autosave stays
+    kQuitGoUnsaved,   // Quit without saving pressed: the same, but this run's autosaves are ignored (3.7.0)
 };
 
 struct QuitPopup {
     QuitStage stage = kQuitOff;
     int button = 0;                         // the highlighted one of quit_buttons()
     Refusal refusal;                        // kQuitRefused, kQuitFailed
-    std::string back_key = "Backspace";     // the keyboard's B, as the hints name it
-    bool pad = false;                       // a pad is what is used now: the hints name its buttons
+    std::string back_key = "Backspace";     // the keyboard's B, as the words name it
     std::string menu_key = "Esc";           // VODKA's Menu key, as the words name it (empty: none)
     double since = 0.0;                     // when the stage began (seconds())
     double until = 0.0;                     // kQuitFailed: when the note goes
     bool page = false;                      // the pause menu's commands come to the row (its page is active)
     bool menu_gone = false;                 // the game ran on: its pause menu is closed
-    bool tried = false;                     // a try didn't save: the question offers Quit anyway too
+    // kQuitResuming with no key for Menu that could be pressed for the player (a
+    // mod has it on the mouse, or only Esc, which goes back there; 3.9.0): the
+    // pause menu has its commands back, and a note at the top asks to close it.
+    bool by_hand = false;
+    bool tried = false;                     // a try didn't save: the question says so, and why
     std::string tried_why;                  // why that try didn't save
     bool close_failed = false;              // kQuitQuitting: the game didn't close (in time, or at all)
+    // What becomes of the saves (3.7.0; say_saves fills these in where it can tell more):
+    bool ignore = false;                    // there are autosaves of this run, and they can be ignored
+    std::string unsaved_does = "Closes the game now: anything since your last save is lost.";   // Quit without saving
+    std::string anyway_does;                // Quit anyway (empty: the game will not be saved)
+    std::string closing = "The game will not be saved.";   // while the game closes
 };
 
 // The popup's buttons, left to right.
@@ -10138,17 +12401,23 @@ enum QuitButton {
     kButtonSave = 0,      // Save & Quit
     kButtonCancel,        // back to the pause menu, nothing saved
     kButtonOk,            // back to the pause menu
-    kButtonQuitAnyway,    // closes the game without saving
+    kButtonQuitAnyway,    // closes the game without saving, where it can't save: the last autosave stays
+    kButtonQuitUnsaved,   // closes the game without saving (3.6.0): this run's autosaves are ignored (3.7.0)
 };
 
 std::vector<QuitButton> quit_buttons(const QuitPopup& q)
 {
     switch (q.stage) {
     case kQuitAsk:
-        if (q.tried)
-            return {kButtonSave, kButtonQuitAnyway, kButtonCancel};
-        return {kButtonSave, kButtonCancel};
-    case kQuitRefused: return {kButtonOk, kButtonQuitAnyway};
+        // It didn't save: Quit anyway is the way out that keeps the last
+        // autosave. (Cancel's place: B goes back.)
+        if (q.tried && q.ignore)
+            return {kButtonSave, kButtonQuitAnyway, kButtonQuitUnsaved};
+        return {kButtonSave, kButtonQuitUnsaved, kButtonCancel};
+    case kQuitRefused:
+        if (q.ignore)
+            return {kButtonOk, kButtonQuitAnyway, kButtonQuitUnsaved};
+        return {kButtonOk, kButtonQuitAnyway};
     case kQuitQuitting:
         if (q.close_failed)
             return {kButtonOk};
@@ -10164,18 +12433,23 @@ const char* quit_button_label(QuitButton b)
     case kButtonCancel: return "Cancel";
     case kButtonOk: return "Ok";
     case kButtonQuitAnyway: return "Quit anyway";
+    case kButtonQuitUnsaved: return "Quit without saving";
     }
     return "?";
 }
 
 // The words under the buttons, for the highlighted one.
-const char* quit_button_words(QuitButton b)
+std::string quit_button_words(const QuitPopup& q, QuitButton b)
 {
     switch (b) {
-    case kButtonSave: return "Closes the pause menu, saves the game, then closes it.";
-    case kButtonCancel: return "Goes back to the pause menu. Nothing is saved.";
+    case kButtonSave: return "Saves where you are, then closes the game.";
+    case kButtonCancel: return "Goes back to the pause menu.";
     case kButtonOk: return "Goes back to the pause menu.";
-    case kButtonQuitAnyway: return "Closes the game now. The game will not be saved.";
+    case kButtonQuitAnyway:
+    case kButtonQuitUnsaved: {
+        const std::string& does = b == kButtonQuitAnyway ? q.anyway_does : q.unsaved_does;
+        return does.empty() ? std::string("Closes the game now. The game will not be saved.") : does;
+    }
     }
     return "";
 }
@@ -10186,7 +12460,7 @@ QuitDo quit_act(QuitPopup& q, Act act)
     case kQuitAsk:
     case kQuitRefused:
     case kQuitQuitting: {
-        // Closing the game (Quit anyway): nothing to press until it says it didn't close.
+        // Closing the game (no save): nothing to press until it says it didn't close.
         const std::vector<QuitButton> buttons = quit_buttons(q);
         if (buttons.empty())
             return kQuitStay;
@@ -10201,6 +12475,7 @@ QuitDo quit_act(QuitPopup& q, Act act)
             switch (buttons[static_cast<std::size_t>(q.button)]) {
             case kButtonSave: return kQuitGoSave;
             case kButtonQuitAnyway: return kQuitGoQuit;
+            case kButtonQuitUnsaved: return kQuitGoUnsaved;
             default: return kQuitGoBack;
             }
         case kBack:
@@ -10216,207 +12491,105 @@ QuitDo quit_act(QuitPopup& q, Act act)
 }
 
 // Where the popup's parts went: the mouse finds what it points at by them.
-struct QuitLayout {
-    double scale = 1.0;
-    Box window;                                     // the popup, or the note at the top
-    std::vector<Box> buttons;                       // the popup's buttons
-    std::vector<std::pair<Box, int>> hint_boxes;    // each hint, and the Act it stands for (-1: none)
-};
+// (`window`: the popup, or the note at the top.)
+using QuitLayout = Asked;
 
 // The popup over the pause menu (dimmed), in the look of the page's question
 // on the way out; or, while the game runs, a note at the top of the screen.
 QuitLayout draw_quit(const Painter& paint, float W, float H, const QuitPopup& q, double now)
 {
-    QuitLayout L;
-    const double s = std::min(W / 1920.0, H / 1080.0);
-    const double ox = (W - 1920.0 * s) / 2.0, oy = (H - 1080.0 * s) / 2.0;
-    L.scale = s;
-    const auto X = [&](double v) { return ox + v * s; };
-    const auto Y = [&](double v) { return oy + v * s; };
-    const auto px = [&](double v) { return static_cast<float>(v * s); };
-    const auto box = [&](double x, double y, double w, double h) { return Box{X(x), Y(y), w * s, h * s}; };
-    const auto width_of = [&](const std::string& t, double size, int32_t weight) {
-        float w = 0.0f, h = 0.0f;
-        paint.measure(t, px(size), weight, w, h);
-        return static_cast<double>(w) / s;
-    };
-    const auto words = [&](double x, double cap_top, const std::string& t, double size, int32_t weight, Rgba c) {
-        paint.text(X(x), Y(cap_top - 0.285 * size), t, px(size), weight, c);
-    };
-    const auto lines_of = [&](double x, double cap_top, const std::string& t, double size, int32_t weight,
-                              double width, int max_lines, double pitch, Rgba c) {
-        const auto lines = wrap(paint, t, px(size), weight, width * s, max_lines);
-        for (std::size_t i = 0; i < lines.size(); ++i)
-            words(x, cap_top + pitch * static_cast<double>(i), lines[i], size, weight, c);
-        return cap_top + pitch * static_cast<double>(lines.size());
-    };
-    const auto rule = [&](double x, double y, double solid, double fade) {
-        paint.fill(box(x, y, solid, 2), kPink, 0.0f);
-        const int steps = 32;
-        for (int i = 0; i < steps; ++i) {
-            const double a = 1.0 - (i + 0.5) / steps;
-            paint.fill({X(x + solid + fade * i / steps), Y(y), fade / steps * s + 0.5, 2 * s},
-                       alpha(kPink, static_cast<float>(a)), 0.0f);
-        }
-    };
-    const auto button = [&](double x, double y, double w, double h, const std::string& label, bool lit) {
-        const Box b = box(x, y, w, h);
-        if (lit)
-            paint.fill(b, kText, static_cast<float>(6 * s));
-        else
-            paint.outline(b, alpha(kText, 0.7f), static_cast<float>(6 * s), static_cast<float>(std::max(1.0, 1.5 * s)));
-        const double lw = width_of(label, 30, VISE_TEXT_WEIGHT_SEMIBOLD);
-        words(x + (w - lw) / 2, y + (h - 0.526 * 30) / 2, label, 30, VISE_TEXT_WEIGHT_SEMIBOLD, lit ? kInk : kText);
-        return b;
-    };
-    const Box screen{0.0, 0.0, W, H};
-
-    if (q.stage == kQuitAsk || q.stage == kQuitRefused || q.stage == kQuitResuming || q.stage == kQuitQuitting) {
-        paint.fill(screen, {0.0f, 0.0f, 0.0f, 0.55f}, 0.0f);
-        const double qx0 = 510, qx1 = 1410, qy0 = 290, qy1 = 790;
-        L.window = box(qx0, qy0, qx1 - qx0, qy1 - qy0);
-        paint.fill(L.window, kSheet, static_cast<float>(10 * s));
-        paint.outline(L.window, alpha(kPink, 0.5f), static_cast<float>(10 * s), static_cast<float>(std::max(1.0, 2 * s)));
-        const double ix0 = 550, iw = qx1 - 40 - ix0;
-        const bool refused = q.stage == kQuitRefused;
+    const int32_t plain = VISE_TEXT_WEIGHT_REGULAR, strong = VISE_TEXT_WEIGHT_SEMIBOLD;
+    const bool by_hand = q.stage == kQuitResuming && q.by_hand;
+    if (!by_hand &&
+        (q.stage == kQuitAsk || q.stage == kQuitRefused || q.stage == kQuitResuming || q.stage == kQuitQuitting)) {
         const bool quitting = q.stage == kQuitQuitting;
-        words(ix0, 338,
-              refused               ? "CAN'T SAVE RIGHT NOW"
-              : quitting            ? "QUIT WITHOUT SAVING"
-              : q.stage == kQuitAsk ? "SAVE AND QUIT?"
-                                    : "SAVE AND QUIT",
-              40, VISE_TEXT_WEIGHT_BOLD, kText);
-        rule(ix0, 374, 235.5, 400);
-        double y = 412;
-        if (refused) {
-            y = lines_of(ix0, y, "The game is unable to save right now. " + q.refusal.why, 28, VISE_TEXT_WEIGHT_REGULAR,
-                         iw, 3, 38, kText);
-            lines_of(ix0, y + 6, q.refusal.what, 28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38, kPink);
-        } else if (q.stage == kQuitAsk) {
-            y = lines_of(ix0, y, "The game saves where you are now, then closes.", 28, VISE_TEXT_WEIGHT_REGULAR, iw, 2,
-                         38, kText);
-            if (q.tried)
-                lines_of(ix0, y + 6, "The last try didn't save. " + q.tried_why, 28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38,
-                         kPink);
-            else
-                lines_of(ix0, y + 6, "It closes once the save is on disk. That takes a few seconds.", 28,
-                         VISE_TEXT_WEIGHT_REGULAR, iw, 2, 38, alpha(kText, 0.7f));
+        std::string title = "QUIT THE GAME?";
+        std::vector<AskLine> body;
+        if (q.stage == kQuitRefused) {
+            title = "CAN'T SAVE RIGHT NOW";
+            body = {{q.refusal.why, plain, kText}, {q.refusal.what, strong, kPink}};
         } else if (quitting) {
-            y = lines_of(ix0, y, q.close_failed ? "The game didn't close." : "Closing the game\xE2\x80\xA6", 28,
-                         VISE_TEXT_WEIGHT_REGULAR, iw, 2, 38, kText);
-            lines_of(ix0, y + 6,
-                     q.close_failed ? "Close it yourself: Alt+F4, or its window's close button."
-                                    : "The game will not be saved.",
-                     28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38, kPink);
-        } else {
-            const bool late = now - q.since >= kQuitAskClose;
-            y = lines_of(ix0, y, late ? "The pause menu is still open." : "Closing the pause menu\xE2\x80\xA6", 28,
-                         VISE_TEXT_WEIGHT_REGULAR, iw, 2, 38, kText);
-            if (late)
-                lines_of(ix0, y + 6,
-                         q.pad || q.menu_key.empty()
-                             ? "Close the pause menu (Menu) to save and quit."
-                             : "Close the pause menu (" + q.menu_key + ") to save and quit.",
-                         28, VISE_TEXT_WEIGHT_SEMIBOLD, iw, 2, 38, kPink);
+            title = "QUIT WITHOUT SAVING";
+            body = {{q.close_failed ? "The game didn't close." : "Closing the game\xE2\x80\xA6", plain, kText},
+                    {q.close_failed ? std::string("Close it yourself: Alt+F4, or its window's close button.") : q.closing,
+                     strong, kPink}};
+        } else if (q.stage == kQuitResuming) {
+            title = "SAVE AND QUIT";
+            if (now - q.since >= kQuitAskClose)
+                body = {{"The pause menu is still open.", plain, kText},
+                        {"Close the pause menu (" + q.menu_key + ") to save and quit" +
+                             (q.back_key == q.menu_key ? std::string(".") : ", or go back with " + q.back_key + "."),
+                         strong, kPink, 3}};
+            else
+                body = {{"Closing the pause menu\xE2\x80\xA6", plain, kText}};
+        } else if (q.tried) {
+            body = {{"The last try didn't save. " + q.tried_why, strong, kPink}};
         }
-        const double bw = 250, bh = 58, gap = 25, by = 600;
         const std::vector<QuitButton> buttons = quit_buttons(q);
-        const int lit_at = buttons.empty() ? -1 : std::clamp(q.button, 0, static_cast<int>(buttons.size()) - 1);
-        for (std::size_t j = 0; j < buttons.size(); ++j)
-            L.buttons.push_back(button(ix0 + 10 + static_cast<double>(j) * (bw + gap), by, bw, bh,
-                                       quit_button_label(buttons[j]), static_cast<int>(j) == lit_at));
-        if (lit_at >= 0) {
-            // What the highlighted button does; Quit anyway's in pink: the game will not be saved.
-            const QuitButton b = buttons[static_cast<std::size_t>(lit_at)];
-            const bool warn = b == kButtonQuitAnyway;
-            lines_of(ix0, 690, quit_button_words(b), 26, warn ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR, iw,
-                     1, 34, warn ? kPink : alpha(kText, 0.75f));
+        std::vector<std::string> labels;
+        std::vector<AskLine> under;
+        for (const QuitButton b : buttons) {
+            // What it does; in pink where the game isn't saved.
+            const bool warn = b == kButtonQuitAnyway || b == kButtonQuitUnsaved;
+            labels.push_back(quit_button_label(b));
+            under.push_back({quit_button_words(q, b), warn ? strong : plain, warn ? kPink : alpha(kText, 0.75f), 3});
         }
-        // The button hints, at the foot of the popup, right to left.
-        struct Hint {
-            std::string keys, what;
-            int act;
-        };
-        const std::string back = q.pad ? std::string("B") : q.back_key;
-        const std::string accept = q.pad ? "A" : "Enter";
-        std::vector<Hint> hints;
-        if (buttons.size() > 1)
-            hints = {{"Left / Right", "Choose", -1}, {accept, "Press", kAccept}, {back, "Back", kBack}};
-        else if (buttons.size() == 1)
-            hints = {{accept, "Ok", kAccept}, {back, "Back", kBack}};
-        else if (!quitting)
-            hints = {{back, "Cancel", kBack}};
-        const double hint_cap = 748, button_size = 23, word_size = 25;
-        double right = qx1 - 30;
-        for (auto it = hints.rbegin(); it != hints.rend(); ++it) {
-            const double ww = width_of(it->what, word_size, VISE_TEXT_WEIGHT_REGULAR);
-            words(right - ww, hint_cap, it->what, word_size, VISE_TEXT_WEIGHT_REGULAR, kText);
-            const double kw = width_of(it->keys, button_size, VISE_TEXT_WEIGHT_SEMIBOLD);
-            const double cap_w = kw + 16, cap_x = right - ww - 10 - cap_w;
-            paint.outline(box(cap_x, hint_cap - 10, cap_w, 34), alpha(kText, 0.75f), static_cast<float>(5 * s),
-                          static_cast<float>(std::max(1.0, 1.5 * s)));
-            words(cap_x + 8, hint_cap, it->keys, button_size, VISE_TEXT_WEIGHT_SEMIBOLD, kText);
-            L.hint_boxes.insert(L.hint_boxes.begin(), {box(cap_x - 6, hint_cap - 16, right - cap_x + 12, 46), it->act});
-            right = cap_x - 28;
-        }
-        return L;
+        return draw_question(paint, W, H, title, body, labels, q.button, under);
     }
 
-    if (q.stage == kQuitSaving || q.stage == kQuitClosing || q.stage == kQuitFailed) {
-        // A note at the top of the screen: the game runs under it.
-        const double nx0 = 560, nx1 = 1360, ny0 = 56, ix0 = 600, iw = nx1 - 40 - ix0;
-        const bool failed = q.stage == kQuitFailed;
-        const std::string body = failed ? "The game is unable to save right now. " + q.refusal.why
-                                        : q.stage == kQuitSaving ? "The game closes once the save is on disk."
-                                                                 : "Closing the game\xE2\x80\xA6";
-        const auto body_lines = wrap(paint, body, px(26), VISE_TEXT_WEIGHT_REGULAR, iw * s, 3);
-        const auto what_lines = failed ? wrap(paint, q.refusal.what, px(26), VISE_TEXT_WEIGHT_SEMIBOLD, iw * s, 2)
-                                       : std::vector<std::string>{};
-        // "The game stays open." on a line of its own, then how to quit
-        // without saving (so "Save & Quit" isn't split by the wrap).
-        std::vector<std::string> tail_lines;
+    QuitLayout L;
+    if (by_hand || q.stage == kQuitSaving || q.stage == kQuitClosing || q.stage == kQuitFailed) {
+        // A note at the top of the screen: the game runs under it (or its pause menu, `by_hand`).
+        const double s = L.scale = ask_scale(W, H);
+        const double wide = 560, pad = 26, in = wide - 2 * pad, size = 21, pitch = 28, title_size = 26;
+        const double x0 = std::round((W - wide * s) / 2.0), y0 = std::round(44 * s);
+        const auto px = [&](double v) { return static_cast<float>(v * s); };
+        const auto words = [&](double x, double cap_top, const std::string& t, double big, int32_t weight, Rgba c) {
+            paint.text(x0 + x * s, y0 + (cap_top - 0.285 * big) * s, t, px(big), weight, c);
+        };
+        const bool failed = q.stage == kQuitFailed, saving = q.stage == kQuitSaving;
+        std::vector<AskLine> body;
         if (failed) {
-            tail_lines = wrap(paint, "The game stays open.", px(26), VISE_TEXT_WEIGHT_REGULAR, iw * s, 1);
-            for (const std::string& line : wrap(paint, "To quit without saving, pick Save & Quit again.", px(26),
-                                                VISE_TEXT_WEIGHT_REGULAR, iw * s, 2))
-                tail_lines.push_back(line);
+            body = {{q.refusal.why, plain, kText, 3}, {q.refusal.what, strong, kPink},
+                    {"The game stays open. To quit without saving, pick Quit again.", plain, alpha(kText, 0.7f)}};
+        } else if (by_hand) {
+            body = {{"Close the pause menu: the game is saved then, and closes. To stay, pick Quit again and then Cancel.",
+                     plain, kText, 3}};
+        } else {
+            body = {{saving ? "The game closes once the save is on disk." : "Closing the game\xE2\x80\xA6", plain,
+                     alpha(kText, 0.8f)}};
         }
-        double h = 40 + 34 + 26 + 34.0 * static_cast<double>(body_lines.size());
-        if (failed)
-            h += 34.0 * static_cast<double>(what_lines.size()) + 6 + 34.0 * static_cast<double>(tail_lines.size());
-        if (q.stage == kQuitSaving)
-            h += 30;
-        h += 26;
-        L.window = box(nx0, ny0, nx1 - nx0, h);
-        paint.fill(L.window, kSheet, static_cast<float>(10 * s));
-        paint.outline(L.window, alpha(kPink, 0.5f), static_cast<float>(10 * s), static_cast<float>(std::max(1.0, 2 * s)));
-        words(ix0, ny0 + 40, failed ? "COULDN'T SAVE" : q.stage == kQuitSaving ? "SAVING THE GAME" : "SAVED", 34,
+        std::vector<std::vector<std::string>> said;
+        double y = 57;
+        for (const AskLine& l : body) {
+            said.push_back(wrap(paint, l.text, px(size), l.weight, in * s, l.most));
+            y += pitch * static_cast<double>(said.back().size()) + 3;
+        }
+        const double rail = y - 3 - 4, high = saving ? rail + 3 + 21 : rail + 13;
+        L.window = {x0, y0, wide * s, high * s};
+        paint.fill(L.window, kSheet, px(8));
+        paint.outline(L.window, alpha(kPink, 0.5f), px(8), static_cast<float>(std::max(1.0, 1.5 * s)));
+        words(pad, 24, failed ? "COULDN'T SAVE" : by_hand ? "SAVE AND QUIT" : saving ? "SAVING THE GAME" : "SAVED", title_size,
               VISE_TEXT_WEIGHT_BOLD, kText);
-        double y = ny0 + 40 + 34 + 26;
-        for (const std::string& line : body_lines) {
-            words(ix0, y, line, 26, VISE_TEXT_WEIGHT_REGULAR, alpha(kText, failed ? 1.0f : 0.8f));
-            y += 34;
-        }
-        if (failed) {
-            y += 6;
-            for (const std::string& line : what_lines) {
-                words(ix0, y, line, 26, VISE_TEXT_WEIGHT_SEMIBOLD, kPink);
-                y += 34;
+        y = 57;
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            for (const std::string& line : said[i]) {
+                words(pad, y, line, size, body[i].weight, body[i].colour);
+                y += pitch;
             }
-            for (const std::string& line : tail_lines) {
-                words(ix0, y, line, 26, VISE_TEXT_WEIGHT_REGULAR, alpha(kText, 0.7f));
-                y += 34;
-            }
+            y += 3;
         }
-        if (q.stage == kQuitSaving) {
+        if (saving) {
             // A pink stretch going along a rail while it waits.
-            const double rx = ix0, rw = iw, ry = y + 4;
-            paint.fill(box(rx, ry, rw, 4), alpha(kText, 0.15f), static_cast<float>(2 * s));
+            const auto stretch = [&](double x, double w, Rgba c) {
+                paint.fill({x0 + (pad + x) * s, y0 + rail * s, w * s, 3 * s}, c, px(1.5));
+            };
+            stretch(0, in, alpha(kText, 0.15f));
             const double run = std::fmod(std::max(0.0, now - q.since), 1.6) / 1.6;
-            const double seg = rw * 0.28, at = -seg + (rw + seg) * run;
-            const double a = std::max(0.0, at), b = std::min(rw, at + seg);
+            const double seg = in * 0.28, at = -seg + (in + seg) * run;
+            const double a = std::max(0.0, at), b = std::min(in, at + seg);
             if (b > a)
-                paint.fill(box(rx + a, ry, b - a, 4), kPink, static_cast<float>(2 * s));
+                stretch(a, b - a, kPink);
         }
     }
     return L;
@@ -10433,15 +12606,11 @@ void quit_hover(QuitPopup& q, const QuitLayout& L, double x, double y)
 }
 
 // A click on the popup: the right button is B; the left one presses the
-// button or hint it points at.
+// button it points at.
 QuitDo quit_click(QuitPopup& q, const QuitLayout& L, double x, double y, bool right_button)
 {
     if (right_button)
         return quit_act(q, kBack);
-    for (const auto& [b, act] : L.hint_boxes) {
-        if (act >= 0 && hit(b, x, y))
-            return quit_act(q, static_cast<Act>(act));
-    }
     const std::size_t n = std::min(L.buttons.size(), quit_buttons(q).size());
     for (std::size_t j = 0; j < n; ++j) {
         if (hit(L.buttons[j], x, y)) {
@@ -10452,8 +12621,9 @@ QuitDo quit_click(QuitPopup& q, const QuitLayout& L, double x, double y, bool ri
     return kQuitStay;
 }
 
-// VODKA's key for the pad's Menu button (bindings.ini's Menu: Esc). Without
-// a bindings.ini read, VODKA's own default, Esc; 0: it has none.
+// VODKA's key for the Menu button (bindings.ini's Menu: Esc), or that of a mod
+// in its place (3.9.0). Without a bindings.ini read, VODKA's own default, Esc;
+// 0: it has none.
 uint32_t vodka_menu_key(const std::vector<Control>& controls)
 {
     if (controls.empty())
@@ -10501,10 +12671,23 @@ std::vector<std::wstring> subfolders(const std::wstring& folder, unsigned long l
 }
 
 // VODKA's saves folders: <data>\<title>\saves, the data folder being
-// LARP_DATA_DIR, else %LOCALAPPDATA%\larp\data.
+// LARP_DATA_DIR, else a "data" folder beside vodka.exe (a portable VODKA's;
+// not inside VODKA's sources, a .larp-root file at their top), else
+// %LOCALAPPDATA%\larp\data (larp-core config.rs).
 std::vector<std::wstring> saves_folders()
 {
     std::wstring data = env_var(L"LARP_DATA_DIR");
+    if (data.empty()) {
+        std::wstring exe(32768, L'\0');
+        exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+        const std::wstring beside = parent(exe) + L"\\data";
+        const DWORD a = GetFileAttributesW(beside.c_str());
+        bool ours = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+        for (std::wstring up = parent(exe); ours && !up.empty(); up = parent(up))
+            ours = !path_exists(up + L"\\.larp-root");
+        if (ours)
+            data = beside;
+    }
     if (data.empty()) {
         const auto local = env_var(L"LOCALAPPDATA");
         if (local.empty())
@@ -10523,7 +12706,7 @@ std::vector<std::wstring> saves_folders()
     return out;
 }
 
-// "v3011": 3011; 0: not a version folder.
+// "v1211": 1211; 0: not a version folder.
 unsigned long version_of(const std::wstring& name)
 {
     if (name.size() < 2 || name.size() > 10 || (name[0] != L'v' && name[0] != L'V'))
@@ -10537,12 +12720,19 @@ unsigned long version_of(const std::wstring& name)
     return n;
 }
 
+// The autosave's container, by its name (SARC0000 to SARC0014 are the saves
+// made by hand; <container>.gone is one VODKA has deleted).
+bool autosave_name(const std::wstring& name)
+{
+    return (upper(name.substr(0, 9)) == L"SARC0015~" && name.find(L'.') == std::wstring::npos) ||
+           upper(name) == L"SARC0015";
+}
+
 void find_autosaves(const std::wstring& folder, int depth, std::vector<AutosaveBox>& out)
 {
     for (const std::wstring& name : subfolders(folder)) {
         const std::wstring path = folder + L"\\" + name;
-        const std::wstring head = upper(name.substr(0, std::min<std::size_t>(name.size(), 9)));
-        if (head == L"SARC0015~" || upper(name) == L"SARC0015") {
+        if (autosave_name(name)) {
             AutosaveBox box;
             box.path = path;
             for (const std::wstring& v : subfolders(path)) {
@@ -10758,6 +12948,891 @@ std::vector<uint8_t> race_icon(uint32_t size)
     }
     return rgba;
 }
+namespace {
+
+// ------------------- Quit without saving: this run's autosaves (3.7.0) ----
+//
+// Quit without saving ignores the autosaves the game made since it was
+// started: the next start goes on from the save there was before them, or
+// from one saved by hand in this run. (At Start game the game reads every
+// story save's header, then loads the newest, the autosave or one
+// saved by hand.)
+//  - The game has one autosave, and each new one takes the last one's place,
+//    about every minute. So the one from before the run is copied as the run
+//    starts, at the first script tick: the game has read its save by then
+//    (and Start Menu has switched the playthrough, before that), and the
+//    run's first autosave comes about a minute later. The copy goes to a
+//    folder of ours beside the saves folder (the launcher's backups take all
+//    of the saves folder along):
+//    <data>\<title>\ManageMods\autosave at start.
+//  - VODKA keeps a save in a folder of its own (a container) as a whole
+//    version, v<N>. It writes the next one beside it and renames it to
+//    v<N+1>; the highest whole one is the save, and the ones below it are
+//    deleted when it is read next. It reads the folders anew at every call
+//    and dates a save by its files: a copied file keeps its date (larp-hle
+//    xgamesave.rs).
+//  - Quit without saving puts the copy back that way too: checked, then
+//    renamed to v<N+1>, one step. There is a whole autosave at every moment,
+//    files of it may be open, and nothing of the game's is moved or deleted.
+//    Where there was no autosave before the run, its container is renamed to
+//    <container>.gone, as VODKA deletes one. Then the game closes.
+//  - A copy of the run's last one is kept in ...\ManageMods\ignored
+//    autosaves\<when it was saved, its mission>, the last 5 of them.
+//  - What was done is noted (...\ManageMods\quit.ini) and looked at once
+//    when the game starts next, before it reads its saves: what couldn't be
+//    done is tried again, and an autosave the game still wrote while it
+//    closed is ignored too. When that fails as well, the one from before the
+//    run goes to ...\ManageMods\not put back, where nothing deletes it.
+//  - Start Menu's % of the playthrough goes back with the save.
+//  - Quit anyway, where the game can't save, keeps the last autosave; the
+//    popup has Quit without saving beside it when there is one to ignore.
+
+constexpr wchar_t kOurFolder[] = L"ManageMods";          // <data>\<title>\ManageMods; in it:
+constexpr wchar_t kAtStart[] = L"autosave at start";     // the autosave from before the run
+constexpr wchar_t kIgnored[] = L"ignored autosaves";     // copies of the ones ignored
+constexpr wchar_t kNotPutBack[] = L"not put back";       // ones from before a run that couldn't be put back
+constexpr wchar_t kQuitNote[] = L"quit.ini";             // what the last Quit without saving did
+constexpr wchar_t kComing[] = L"coming";                 // a copy not whole yet (the one coming back: in the container)
+constexpr wchar_t kAutosave[] = L"SARC0015~f3ad35e1a05a7da0";   // the autosave's container (its name, the name's hash)
+constexpr std::size_t kIgnoredKept = 5;                  // so many ignored ones are kept
+constexpr int kQuitTries = 10, kStartTries = 40;         // a rename, 50 ms apart: something may have a file in it open
+
+// ---- times
+
+unsigned long long unix_seconds(const FILETIME& t)
+{
+    const unsigned long long v = (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    return v < 116444736000000000ull ? 0 : (v - 116444736000000000ull) / 10000000ull;
+}
+
+unsigned long long unix_now()
+{
+    FILETIME t{};
+    GetSystemTimeAsFileTime(&t);
+    return unix_seconds(t);
+}
+
+// When the game was started (its process), Unix seconds; 0: not known.
+unsigned long long process_started()
+{
+    FILETIME made{}, gone{}, kernel{}, user{};
+    return GetProcessTimes(GetCurrentProcess(), &made, &gone, &kernel, &user) ? unix_seconds(made) : 0;
+}
+
+SYSTEMTIME local_time(unsigned long long when)
+{
+    const unsigned long long v = when * 10000000ull + 116444736000000000ull;
+    const FILETIME f{static_cast<DWORD>(v & 0xFFFFFFFFull), static_cast<DWORD>(v >> 32)};
+    SYSTEMTIME utc{}, local{};
+    FileTimeToSystemTime(&f, &utc);
+    return SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local) ? local : utc;
+}
+
+// When a save was made, in Start Menu's words: "today, 14:05", "yesterday,
+// 22:30", "5 Nov, 18:40", "30 Nov 2025".
+std::string when_words(unsigned long long when, unsigned long long now)
+{
+    static const char* const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const SYSTEMTIME at = local_time(when), today = local_time(now);
+    const auto day = [](SYSTEMTIME t) {   // the calendar's days, counted (a day may have 23 or 25 hours)
+        t.wHour = 12;
+        FILETIME f{};
+        SystemTimeToFileTime(&t, &f);
+        return ((static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime) / 864000000000ull;
+    };
+    const char* const month = months[(at.wMonth + 11) % 12];
+    char text[48];
+    if (day(at) == day(today))
+        std::snprintf(text, sizeof text, "today, %02u:%02u", at.wHour, at.wMinute);
+    else if (day(at) + 1 == day(today))
+        std::snprintf(text, sizeof text, "yesterday, %02u:%02u", at.wHour, at.wMinute);
+    else if (at.wYear == today.wYear)
+        std::snprintf(text, sizeof text, "%u %s, %02u:%02u", at.wDay, month, at.wHour, at.wMinute);
+    else
+        std::snprintf(text, sizeof text, "%u %s %u", at.wDay, month, at.wYear);
+    return text;
+}
+
+// ---- folders (VODKA's containers, and ours)
+
+// Whether a folder can be listed (subfolders() gives none for one that can't).
+bool can_list(const std::wstring& folder)
+{
+    WIN32_FIND_DATAW f{};
+    const HANDLE h = folder.empty() ? INVALID_HANDLE_VALUE
+                                    : FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &f,
+                                                       FindExSearchNameMatch, nullptr, 0);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    FindClose(h);
+    return true;
+}
+
+bool make_folders(const std::wstring& folder)
+{
+    const DWORD a = GetFileAttributesW(folder.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES)
+        return (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    const std::wstring up = parent(folder);
+    return !up.empty() && up != folder && make_folders(up) &&
+           (CreateDirectoryW(folder.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS);
+}
+
+// Deletes one of our own folders with what is in it: nothing outside a
+// ManageMods folder but a save VODKA has deleted (<container>.gone: it drops
+// those on sight), and nothing through a link.
+void remove_tree(const std::wstring& folder)
+{
+    const std::wstring at = lower(folder);
+    if (at.find(L"\\managemods\\") == std::wstring::npos && (at + L"\\").find(L".gone\\") == std::wstring::npos)
+        return;
+    WIN32_FIND_DATAW f{};
+    const HANDLE h =
+        FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = f.cFileName, path = folder + L"\\" + name;
+            if (name == L"." || name == L"..")
+                continue;
+            if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                DeleteFileW(path.c_str());
+            else if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                RemoveDirectoryW(path.c_str());   // the link itself
+            else
+                remove_tree(path);
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+    }
+    RemoveDirectoryW(folder.c_str());
+}
+
+// Copies a file with its date. `flush`: it is on the disk itself when this
+// returns, as VODKA writes a save. 0, or Windows' error.
+DWORD copy_file(const std::wstring& from, const std::wstring& to, bool flush)
+{
+    const HANDLE in = CreateFileW(from.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (in == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    const HANDLE out = CreateFileW(to.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        CloseHandle(in);
+        return error;
+    }
+    std::string part(1u << 20, '\0');
+    FILETIME date{};
+    DWORD got = 0, put = 0;
+    bool ok = GetFileTime(in, nullptr, nullptr, &date) != FALSE;
+    while (ok) {
+        ok = ReadFile(in, part.data(), static_cast<DWORD>(part.size()), &got, nullptr) != FALSE;
+        if (!ok || !got)
+            break;
+        ok = WriteFile(out, part.data(), got, &put, nullptr) && put == got;
+    }
+    ok = ok && SetFileTime(out, nullptr, nullptr, &date) && (!flush || FlushFileBuffers(out));
+    const DWORD error = ok ? 0 : GetLastError();
+    CloseHandle(in);
+    CloseHandle(out);
+    return ok ? 0 : error ? error : ERROR_WRITE_FAULT;
+}
+
+// Copies a version's files to a new folder (there are no folders in one).
+bool copy_files(const std::wstring& from, const std::wstring& to, bool flush, std::string& error)
+{
+    const auto files = list_folder(from);
+    if (files.empty()) {
+        error = "it isn't there, or can't be read";
+        return false;
+    }
+    if (!make_folders(to)) {
+        error = "a folder for it couldn't be made (Windows error " + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+    for (const auto& file : files) {
+        const DWORD e = file.second ? 0 : copy_file(from + L"\\" + file.first, to + L"\\" + file.first, flush);
+        if (e) {
+            error = "a file of it couldn't be copied (Windows error " + std::to_string(e) + ")";
+            return false;
+        }
+    }
+    return true;
+}
+
+// Renames a folder in one step, tried again a while: something may have a
+// file in it open. `to`: where to, asked anew each time. False, and why: it
+// is where it was.
+bool rename_folder(const std::wstring& from, const std::function<std::wstring()>& to, int tries, std::string& error)
+{
+    for (int i = 0; i < tries; ++i) {
+        if (i > 0)
+            Sleep(50);
+        if (MoveFileExW(from.c_str(), to().c_str(), MOVEFILE_WRITE_THROUGH))
+            return true;
+        error = "Windows refused it (error " + std::to_string(GetLastError()) + ")";
+    }
+    return false;
+}
+
+// What is in a folder's files, their names and bytes, as one number (FNV-1a):
+// the same for the same save. 0: it can't be read.
+unsigned long long files_mark(const std::wstring& folder)
+{
+    unsigned long long mark = 0xCBF29CE484222325ull;
+    const auto add = [&mark](const char* bytes, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i)
+            mark = (mark ^ static_cast<uint8_t>(bytes[i])) * 0x100000001B3ull;
+    };
+    std::vector<std::wstring> names;
+    for (const auto& file : list_folder(folder)) {
+        if (!file.second)
+            names.push_back(lower(file.first));
+    }
+    std::sort(names.begin(), names.end());
+    std::string part(1u << 20, '\0');
+    for (const std::wstring& name : names) {
+        const HANDLE in = CreateFileW((folder + L"\\" + name).c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                      FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (in == INVALID_HANDLE_VALUE)
+            return 0;
+        const std::string called = utf8(name);
+        add(called.c_str(), called.size() + 1);
+        unsigned long long size = 0;
+        DWORD got = 0;
+        bool ok = true;
+        while ((ok = ReadFile(in, part.data(), static_cast<DWORD>(part.size()), &got, nullptr) != FALSE) && got) {
+            add(part.data(), got);
+            size += got;
+        }
+        CloseHandle(in);
+        if (!ok)
+            return 0;
+        add(reinterpret_cast<const char*>(&size), sizeof size);
+    }
+    return names.empty() ? 0 : mark ? mark : 1;
+}
+
+// ---- the game's story saves
+
+// A story save: its container's newest whole version.
+struct StorySave {
+    std::wstring path;                  // the container, SARC0015~f3ad35e1a05a7da0
+    unsigned long version = 0;          // its highest whole vN (0: none)
+    unsigned long long when = 0;        // when it was saved, Unix seconds (0: can't be read)
+    std::string title;                  // "(Autosave) A Quiet Beginning"
+};
+
+// Whether a version is whole, as VODKA tells (xgamesave/layout.rs): its
+// `manifest` reads to its end, a list of strings, each after its length
+// (u32): the container's name, its shown name, then its blobs' names;
+// `blobs`, when it is there, has their number; and each blob's file is there,
+// named for its place among them. `header`: the one with the save's time and
+// title.
+bool whole_version(const std::wstring& top, int& header)
+{
+    const std::string list = read_head(top + L"\\manifest", 65536);
+    std::size_t at = 0;
+    int place = -2;
+    header = 1;
+    for (; at + 4 <= list.size(); ++place) {
+        uint32_t size = 0;
+        std::memcpy(&size, list.data() + at, 4);
+        at += 4;
+        if (size > list.size() - at)
+            return false;
+        if (place >= 0) {
+            const DWORD a = GetFileAttributesW((top + L"\\" + std::to_wstring(place)).c_str());
+            if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY))
+                return false;
+            if (list.compare(at, size, "Save Game Header") == 0)
+                header = place;
+        }
+        at += size;
+    }
+    if (place < 0 || at != list.size())
+        return false;
+    const std::string count = read_head(top + L"\\blobs", 8);
+    const uint32_t blobs = static_cast<uint32_t>(place);
+    return !path_exists(top + L"\\blobs") || (count.size() == 4 && std::memcmp(count.data(), &blobs, 4) == 0);
+}
+
+// Reads a container's save: its "Save Game Header" has the time at 0x10 and
+// the title from 0x24 (UTF-16).
+StorySave read_story_save(const std::wstring& container)
+{
+    StorySave s;
+    s.path = container;
+    std::vector<unsigned long> versions;
+    for (const std::wstring& v : subfolders(container)) {
+        if (const unsigned long n = version_of(v))
+            versions.push_back(n);
+    }
+    std::sort(versions.rbegin(), versions.rend());
+    int header = 1;
+    for (std::size_t i = 0; i < versions.size() && !s.version; ++i) {
+        if (whole_version(container + L"\\v" + std::to_wstring(versions[i]), header))
+            s.version = versions[i];
+    }
+    if (!s.version)
+        return s;
+    const std::string h =
+        read_head(container + L"\\v" + std::to_wstring(s.version) + L"\\" + std::to_wstring(header), 4096);
+    if (h.size() < 0x18)
+        return s;
+    std::memcpy(&s.when, h.data() + 0x10, 8);
+    if (s.when < 946684800ull || s.when > 4102444800ull)   // 2000 to 2100: a time
+        s.when = 0;
+    std::wstring title;
+    for (std::size_t i = 0x24; i + 1 < h.size() && title.size() < 120; i += 2) {
+        const wchar_t c = static_cast<wchar_t>(static_cast<uint8_t>(h[i]) | (static_cast<uint8_t>(h[i + 1]) << 8));
+        if (!c)
+            break;
+        title.push_back(c);
+    }
+    s.title = utf8(title);
+    return s;
+}
+
+// The folder the game's own saves are in, <saves>\<user>\<configuration>, in
+// one of VODKA's saves folders (one per title; VODKA has one user, and the
+// configuration is the game's own); empty: none yet. Start Menu keeps the
+// other playthroughs' saves in saves\playthroughs.
+std::wstring game_saves_folder(const std::vector<std::wstring>& folders)
+{
+    for (const std::wstring& saves : folders) {
+        const std::wstring user = saves + L"\\0009000000000001";
+        for (const std::wstring& f : subfolders(user)) {
+            if (lower(f) == L"00000000-0000-0000-0000-00007952987a")
+                return user + L"\\" + f;
+        }
+    }
+    return {};
+}
+
+// Whether a folder is one of VODKA's containers: its name ends in ~ and 16
+// digits of the hash (not one it has deleted, <container>.gone).
+bool container_name(const std::wstring& name)
+{
+    const std::size_t mark = name.rfind(L'~');
+    return mark != std::wstring::npos && name.size() == mark + 17 &&
+           std::all_of(name.begin() + static_cast<std::ptrdiff_t>(mark) + 1, name.end(),
+                       [](wchar_t c) { return c < 128 && std::iswxdigit(c); });
+}
+
+std::vector<StorySave> story_saves(const std::wstring& game)
+{
+    std::vector<StorySave> out;
+    for (const std::wstring& name : subfolders(game)) {
+        if (upper(name.substr(0, 4)) == L"SARC" && container_name(name))
+            out.push_back(read_story_save(game + L"\\" + name));
+    }
+    return out;
+}
+
+// The autosave among them (its path empty: there is none).
+StorySave autosave_of(const std::vector<StorySave>& saves)
+{
+    for (const StorySave& s : saves) {
+        if (autosave_name(leaf(s.path)))
+            return s;
+    }
+    return {};
+}
+
+// "SARC0015~f3ad35e1a05a7da0 v1239 (yesterday, 20:15)".
+std::string save_words(const StorySave& s, unsigned long long now)
+{
+    if (s.path.empty())
+        return "none";
+    return utf8(leaf(s.path)) + " v" + std::to_string(s.version) + " (" +
+           (s.when ? when_words(s.when, now) : std::string("its time can't be read")) + ")";
+}
+
+// ---- Start Menu's playthroughs (saves\playthroughs)
+
+// The current one's number; 0: there are none.
+int current_playthrough(const std::wstring& saves)
+{
+    const std::string n = ini_value(read_head(saves + L"\\playthroughs\\playthroughs.ini", 65536), "current");
+    return n.empty() || n.size() > 6 ? 0 : std::atoi(n.c_str());
+}
+
+// The file with its story %: in the one folder with its number, "1 - A Quiet
+// Beginning 12%"; empty: none, or it can't be told.
+std::wstring playthrough_progress(const std::wstring& saves, int number)
+{
+    const std::wstring home = saves + L"\\playthroughs", n = std::to_wstring(number);
+    std::wstring found;
+    for (const std::wstring& name : subfolders(home)) {
+        if (name != n && name.compare(0, n.size() + 3, n + L" - ") != 0)
+            continue;
+        if (!found.empty())
+            return {};
+        found = home + L"\\" + name + L"\\progress.ini";
+    }
+    return number > 0 && path_exists(found) ? found : std::wstring{};
+}
+
+// ---- the run's start
+
+// The autosave there was when the game started, for Quit without saving.
+struct RunStart {
+    // Why this run's autosaves can't be ignored; empty: they can.
+    std::string why = "the saves weren't looked at as the game started";
+    std::wstring game;                  // the game's saves: <saves>\<user>\<configuration>
+    std::wstring home;                  // our folder: <data>\<title>\ManageMods
+    StorySave autosave;                 // the autosave then (version 0: none, a new story)
+    std::wstring copy;                  // ... its copy in home, a container with that version
+    unsigned long long mark = 0;        // ... and what is in it (files_mark)
+    int playthrough = 0;                // Start Menu's current playthrough then
+    std::string progress;               // ... and its progress.ini
+};
+
+// Our folder, beside the saves folder the game's saves are in.
+std::wstring our_folder(const std::wstring& game)
+{
+    return parent(parent(parent(game))) + L"\\" + kOurFolder;
+}
+
+// The note Quit without saving left for the next start: not wanted any more.
+void drop_quit_note(const RunStart& start)
+{
+    if (!start.home.empty())
+        DeleteFileW((start.home + L"\\" + kQuitNote).c_str());
+}
+
+// Looks at the saves and copies the autosave to our folder. One made since
+// the game was started (`started`) is this run's own already: it can't be the
+// one to go back to.
+RunStart look_at_start(const std::vector<std::wstring>& folders, unsigned long long started)
+{
+    RunStart r;
+    r.game = game_saves_folder(folders);
+    if (!can_list(r.game)) {
+        r.why = "the game's saves folder wasn't found";
+        r.game.clear();
+        return r;
+    }
+    r.home = our_folder(r.game);
+    const std::wstring saves = parent(parent(r.game)), at_start = r.home + L"\\" + kAtStart;
+    if (path_exists(r.home + L"\\" + kQuitNote)) {
+        // finish_quit() could neither put it back nor keep it elsewhere: it stays where it is.
+        r.why = "the autosave from before an earlier run is still waiting in " + utf8(at_start);
+        r.home.clear();   // (its note stays too: drop_quit_note)
+        r.game.clear();   // (which save comes next can't be told: 3.6.0's words)
+        return r;
+    }
+    remove_tree(at_start);   // the last run's
+    r.playthrough = current_playthrough(saves);
+    r.progress = read_head(playthrough_progress(saves, r.playthrough), 8192);
+    if (!r.progress.empty() && make_folders(at_start))
+        write_file(at_start + L"\\progress.ini", r.progress);   // for finish_quit()
+    const StorySave now = autosave_of(story_saves(r.game));
+    if (now.path.empty()) {
+        r.why.clear();   // a story that starts anew
+        return r;
+    }
+    if (!now.version || !now.when) {
+        r.why = "the autosave there was as the game started can't be read";
+        return r;
+    }
+    if (now.when >= started) {
+        r.why = "the game had made an autosave before it could be looked at";
+        return r;
+    }
+    r.copy = at_start + L"\\" + leaf(now.path);
+    const std::wstring version = L"\\v" + std::to_wstring(now.version);
+    std::string error;
+    if (!copy_files(now.path + version, r.copy + version, false, error)) {
+        r.why = "the autosave from before it couldn't be copied: " + error;
+        return r;
+    }
+    r.mark = files_mark(now.path + version);
+    if (!r.mark || files_mark(r.copy + version) != r.mark) {
+        r.why = "the copy of the autosave from before it isn't like it";
+        return r;
+    }
+    r.autosave = now;
+    r.why.clear();
+    return r;
+}
+
+// ---- as the row is picked, and as Quit without saving is pressed
+
+// What there is to go back to.
+struct RunNow {
+    std::string why;                    // why this run's autosaves can't be ignored; empty: they can
+    bool known = false;                 // every story save could be read
+    bool made = false;                  // the game made an autosave in this run
+    StorySave last;                     // the autosave now
+    StorySave back;                     // the newest save without them (with them: `why`); version 0: none
+    bool by_hand = false;               // `back` was saved by hand in this run
+};
+
+RunNow look_now(const RunStart& start, unsigned long long started)
+{
+    RunNow n;
+    n.why = start.why;
+    if (!can_list(start.game))
+        return n;
+    if (n.why.empty() && current_playthrough(parent(parent(start.game))) != start.playthrough)
+        n.why = "the playthrough has changed since the game started";
+    const std::vector<StorySave> saves = story_saves(start.game);
+    n.last = autosave_of(saves);
+    n.made = n.last.when != start.autosave.when;   // (put back, the one from before has a higher number)
+    n.known = true;
+    const auto take = [&n](const StorySave& s) {
+        if (s.version && (!n.back.version || s.when > n.back.when))
+            n.back = s;
+    };
+    for (const StorySave& s : saves) {
+        n.known = n.known && s.version && s.when;
+        if (!n.why.empty() || !autosave_name(leaf(s.path)))
+            take(s);
+    }
+    if (n.why.empty())
+        take(n.made ? start.autosave : n.last);
+    n.by_hand = n.back.version && !autosave_name(leaf(n.back.path)) && n.back.when >= started;
+    return n;
+}
+
+// The popup's words on it: what Quit without saving and Quit anyway do with
+// the saves, and where the next start goes on.
+void say_saves(QuitPopup& q, const RunNow& n, unsigned long long now)
+{
+    q.ignore = n.made && n.why.empty();
+    q.unsaved_does = QuitPopup{}.unsaved_does;
+    q.anyway_does.clear();
+    const std::string does = q.ignore ? "Ignores this run's autosaves" : "Closes the game now";
+    if (n.known) {
+        const std::string at = when_words(n.back.when, now);
+        std::string next = "back to your save from " + at + ".";
+        if (!n.back.version)
+            next = "no older save, so the story starts over.";
+        else if (n.by_hand)
+            next = "back to the save you made " + at + ".";
+        else if (!n.why.empty() && autosave_name(leaf(n.back.path)))
+            next = "back to the last autosave (" + at + ").";
+        q.unsaved_does = does + ": " + next;
+    } else if (q.ignore) {
+        q.unsaved_does = does + ".";
+    }
+    if (q.ignore)
+        q.anyway_does = "Closes the game now and keeps the last autosave" +
+                        (n.last.when ? " (" + when_words(n.last.when, now) + ")." : std::string("."));
+}
+
+// The same for the log.
+std::string saves_said(const RunNow& n, unsigned long long now)
+{
+    if (!n.why.empty())
+        return "this run's autosaves can't be ignored: " + n.why;
+    return (n.made ? "this run's last autosave " + save_words(n.last, now)
+                   : std::string("no autosave in this run yet")) +
+           "; without this run's the newest save is " + save_words(n.back, now) +
+           (n.by_hand ? ", saved by hand in this run" : "");
+}
+
+// ---- ignoring them
+
+// A kept save's folder: when it was saved and its mission, "2026-11-05
+// 18.40.00 A Quiet Beginning" (what Windows allows in a name).
+std::wstring dated_name(const StorySave& s)
+{
+    const SYSTEMTIME t = local_time(s.when ? s.when : unix_now());
+    wchar_t text[32];
+    swprintf_s(text, L"%04u-%02u-%02u %02u.%02u.%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    std::wstring mission = from_utf8(s.title), out;
+    const std::size_t close = mission.find(L") ");
+    if (!mission.empty() && mission[0] == L'(' && close != std::wstring::npos)
+        mission.erase(0, close + 2);   // "(Autosave) "
+    for (const wchar_t c : mission) {
+        if (c >= 0x20 && c != 0x7F && !std::wcschr(L"\\/:*?\"<>|", c) && out.size() < 60)
+            out.push_back(c);
+    }
+    while (!out.empty() &&
+           (out.back() == L' ' || out.back() == L'.' || (out.back() >= 0xD800 && out.back() <= 0xDBFF)))
+        out.pop_back();
+    return std::wstring(text) + (out.empty() ? L"" : L" ") + out;
+}
+
+// A folder of a save's own in one of ours, not there yet.
+std::wstring dated_folder(const std::wstring& store, const StorySave& s)
+{
+    const std::wstring base = store + L"\\" + dated_name(s);
+    std::wstring to = base;
+    for (int i = 2; path_exists(to); ++i)
+        to = base + L" (" + std::to_wstring(i) + L")";
+    return to;
+}
+
+// Copies a save to a folder of its own in one of ours, named once it is
+// whole: where it is. Empty, and why: it couldn't be copied.
+std::wstring keep_save(const std::wstring& store, const StorySave& s, std::string& error)
+{
+    const std::wstring coming = store + L"\\" + kComing, version = L"\\v" + std::to_wstring(s.version);
+    const std::wstring to = dated_folder(store, s);
+    remove_tree(coming);   // (one cut short)
+    if (copy_files(s.path + version, coming + L"\\" + leaf(s.path) + version, true, error) &&
+        rename_folder(coming, [&to] { return to; }, kQuitTries, error))
+        return to;
+    remove_tree(coming);
+    return {};
+}
+
+// The oldest ignored ones go, so that kIgnoredKept stay. Only folders named
+// as ours are.
+void drop_old_ignored(const std::wstring& store)
+{
+    const std::wstring like = L"0000-00-00 00.00.00";
+    std::vector<std::wstring> ours;
+    for (const std::wstring& name : subfolders(store)) {
+        bool dated = name.size() >= like.size();
+        for (std::size_t i = 0; dated && i < like.size(); ++i)
+            dated = like[i] == L'0' ? name[i] >= L'0' && name[i] <= L'9' : name[i] == like[i];
+        if (dated)
+            ours.push_back(name);
+    }
+    std::sort(ours.begin(), ours.end());
+    for (std::size_t i = 0; i + kIgnoredKept < ours.size(); ++i)
+        remove_tree(store + L"\\" + ours[i]);
+}
+
+// The autosave from before the run becomes the save again, as VODKA makes one
+// of a new version: written beside the others, on the disk and like the one
+// copied as the run started, then renamed to the next number. False, and why:
+// the container is as it was.
+bool put_back(const RunStart& start, const std::wstring& container, int tries, std::string& error)
+{
+    const bool there = path_exists(container);
+    const std::wstring ours = container + L"\\" + kOurFolder, coming = ours + L"\\" + kComing;
+    remove_tree(coming);   // (one cut short)
+    bool ok = copy_files(start.copy + L"\\v" + std::to_wstring(start.autosave.version), coming, true, error);
+    if (ok && files_mark(coming) != start.mark) {
+        ok = false;
+        error = "it isn't as it was when the game started";
+    }
+    const auto next = [&container] {   // counted anew each time: the game may have saved in between
+        unsigned long highest = 0;
+        for (const auto& entry : list_folder(container))
+            highest = std::max(highest, version_of(entry.first));
+        return container + L"\\v" + std::to_wstring(highest + 1);
+    };
+    ok = ok && rename_folder(coming, next, tries, error);
+    remove_tree(coming);
+    RemoveDirectoryW(ours.c_str());
+    if (!ok && !there)
+        RemoveDirectoryW(container.c_str());
+    return ok;
+}
+
+// There was no autosave before the run: its container goes, as VODKA deletes
+// one: renamed to .gone, one step; VODKA drops that folder when it sees it.
+bool drop_container(const std::wstring& container, int tries, std::string& error)
+{
+    const auto gone = [&container] {
+        remove_tree(container + L".gone");   // an earlier one's
+        return container + L".gone";
+    };
+    return !path_exists(container) || rename_folder(container, gone, tries, error);
+}
+
+// The run's autosave is ignored: a copy of it is kept, and the one from
+// before the run is the save again (or none is: there was none). False: it is
+// as it was. `quitting`: at the quit, else at the next start. `log`: what was
+// done, or why not.
+bool ignore_autosave(const RunStart& start, const StorySave& last, bool quitting, std::string& log)
+{
+    const unsigned long long now = unix_now();
+    const int tries = quitting ? kQuitTries : kStartTries;
+    const std::wstring store = start.home + L"\\" + kIgnored;
+    std::string no_copy, error;
+    const std::wstring kept = last.version ? keep_save(store, last, no_copy) : std::wstring{};
+    if (!(start.autosave.version ? put_back(start, last.path, tries, error)
+                                 : drop_container(last.path, tries, error))) {
+        if (!kept.empty())
+            remove_tree(kept);   // (it is still the save)
+        log = error;
+        return false;
+    }
+    drop_old_ignored(store);
+    log = (!last.version ? std::string("there was no autosave any more")
+                         : std::string(quitting ? "this" : "that") + " run's autosaves are ignored: the last one, " +
+                               save_words(last, now) +
+                               (kept.empty() ? ", couldn't be copied: " + no_copy : ", is in " + utf8(kept))) +
+          "; " +
+          (start.autosave.version ? "the one from before it is back: " + save_words(read_story_save(last.path), now)
+                                  : std::string("there was none before it"));
+    return true;
+}
+
+// Start Menu's % as it was when the run started, unless the next start goes
+// on from a save made by hand in the run.
+bool progress_back(const RunStart& start, bool by_hand)
+{
+    const std::wstring file = playthrough_progress(parent(parent(start.game)), start.playthrough);
+    return !by_hand && !start.progress.empty() && !file.empty() && read_head(file, 8192) != start.progress &&
+           write_file(file, start.progress);
+}
+
+// The note for the next start. `last`: the autosave at the press. `done`:
+// this run's are ignored already. False: it couldn't be written.
+bool write_quit_note(const RunStart& start, const StorySave& last, bool by_hand, bool done)
+{
+    const auto line = [](const char* key, unsigned long long value) {
+        return std::string(key) + "=" + std::to_string(value) + "\r\n";
+    };
+    const std::wstring file = start.home + L"\\" + kQuitNote;
+    make_folders(start.home);
+    if (!write_file(file, "; Manage Mods: Quit without saving ignores the autosaves of a run of the game.\r\n"
+                          "; Looked at once when the game starts next, then deleted.\r\n[quit]\r\ncontainer=" +
+                              utf8(leaf(last.path)) + "\r\n" + line("at", unix_now()) + line("done", done) +
+                              line("by_hand", by_hand) +
+                              line("playthrough", static_cast<unsigned long long>(start.playthrough)) +
+                              line("last_time", last.when) + line("start_version", start.autosave.version) +
+                              line("start_time", start.autosave.when) + line("start_mark", start.mark)))
+        return false;
+    const HANDLE written =
+        CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (written != INVALID_HANDLE_VALUE) {
+        FlushFileBuffers(written);   // on the disk before the saves change
+        CloseHandle(written);
+    }
+    return true;
+}
+
+// The copy of the autosave from before the run, which the next run's start
+// would drop, gets a folder of its own: where it is; empty: it couldn't be
+// moved or copied there.
+std::wstring keep_start_copy(const RunStart& start)
+{
+    const StorySave s = read_story_save(start.copy);
+    const std::wstring store = start.home + L"\\" + kNotPutBack, to = dated_folder(store, s);
+    if (make_folders(to) && MoveFileExW(start.copy.c_str(), (to + L"\\" + leaf(start.copy)).c_str(),
+                                        MOVEFILE_WRITE_THROUGH))
+        return to;
+    RemoveDirectoryW(to.c_str());   // (empty)
+    std::string error;
+    return s.version ? keep_save(store, s, error) : std::wstring{};
+}
+
+// What becomes of this run's autosaves.
+enum Ignored { kNotIgnored, kIgnoredNextStart, kIgnoredNow };
+
+// Quit without saving, before the game is told to close: this run's
+// autosaves are ignored (or there are none), or that is tried again at the
+// next start, or not. `log`: what was done, or why not.
+Ignored ignore_this_run(const RunStart& start, unsigned long long started, std::string& log)
+{
+    const RunNow n = look_now(start, started);
+    if (!n.why.empty()) {
+        log = "this run's autosaves stay: " + n.why;
+        return kNotIgnored;
+    }
+    StorySave last = n.last;
+    if (last.path.empty())
+        last.path = start.game + L"\\" + (start.autosave.path.empty() ? kAutosave : leaf(start.autosave.path));
+    if (!n.made) {
+        write_quit_note(start, last, n.by_hand, true);   // one the game may still make as it closes
+        log = "the game made no autosave in this run";
+        return kIgnoredNow;
+    }
+    const bool noted = write_quit_note(start, last, n.by_hand, false);
+    if (!ignore_autosave(start, last, true, log)) {
+        if (noted) {
+            log = "this run's autosaves couldn't be ignored now, tried again when the game starts next: " + log;
+            return kIgnoredNextStart;
+        }
+        // The next start won't know, and would drop the copy.
+        const std::wstring kept = start.copy.empty() ? std::wstring{} : keep_start_copy(start);
+        log = "this run's autosaves couldn't be ignored: " + log + "; no note for the next start could be written" +
+              (kept.empty() ? "" : "; the autosave from before this run is kept in " + utf8(kept));
+        return kNotIgnored;
+    }
+    write_quit_note(start, last, n.by_hand, true);
+    if (progress_back(start, n.by_hand))
+        log += "; Start Menu's % is as it was too";
+    return kIgnoredNow;
+}
+
+// As the game starts, before it reads its saves: whether the last Quit
+// without saving left something to do. What was done, for the log (empty:
+// nothing). `failed`: it couldn't be done.
+std::string finish_quit(const std::vector<std::wstring>& folders, bool& failed)
+{
+    failed = false;
+    RunStart start;
+    start.game = game_saves_folder(folders);
+    if (start.game.empty())
+        return {};
+    start.home = our_folder(start.game);
+    const std::wstring file = start.home + L"\\" + kQuitNote, at_start = start.home + L"\\" + kAtStart;
+    if (!path_exists(file))
+        return {};
+    const std::string note = read_head(file, 8192);
+    const auto number = [&note](const char* key) {
+        return std::strtoull(ini_value(note, key).c_str(), nullptr, 10);
+    };
+    const std::wstring name = from_utf8(ini_value(note, "container"));
+    const unsigned long long last = number("last_time"), at = number("at");
+    const bool done = number("done") != 0, by_hand = number("by_hand") != 0;
+    start.playthrough = static_cast<int>(number("playthrough"));
+    start.progress = read_head(at_start + L"\\progress.ini", 8192);
+    start.autosave.version = static_cast<unsigned long>(number("start_version"));
+    start.autosave.when = number("start_time");
+    start.mark = number("start_mark");
+    const std::vector<std::wstring> copies = subfolders(at_start);   // (there is one at most)
+    if (!copies.empty())
+        start.copy = at_start + L"\\" + copies[0];
+
+    std::string log = "Quit without saving, last time: ", how;
+    bool ok = done, told = false;
+    if (autosave_name(name) && container_name(name) && can_list(start.game) &&
+        current_playthrough(parent(parent(start.game))) == start.playthrough) {
+        const StorySave is = read_story_save(start.game + L"\\" + name);
+        // As it should be; one the game made as it closed (the press's time,
+        // a save on its way then included); the last one before the press.
+        const bool right = start.autosave.version ? is.when == start.autosave.when : !is.version;
+        const bool late = is.when > last && is.when + 10 >= at && is.when <= at + 30;
+        const bool same = is.when == last;
+        if (right) {
+            ok = true;
+            if (!done && progress_back(start, by_hand)) {   // cut short right after the save
+                log += "Start Menu's % is as it was too now";
+                told = true;
+            }
+        } else if (late || (!done && (same || !is.version))) {
+            ok = ignore_autosave(start, is, false, how);
+            told = true;
+            if (ok && progress_back(start, by_hand))
+                how += "; Start Menu's % is as it was too";
+            log += !ok    ? "that run's autosaves couldn't be ignored: " + how
+                   : late ? "the game made one more autosave while it closed; " + how
+                          : "finished now; " + how;
+        } else if (!done) {
+            how = "the game has autosaved since";
+        }
+    } else if (!done) {
+        how = "it can't be told which save it belongs to";
+    }
+    if (!ok && !start.copy.empty()) {
+        // It won't be put back, and it may be the only one of that save.
+        const std::wstring kept = keep_start_copy(start);
+        log += (told ? std::string("; the autosave from before that run")
+                     : "the autosave from before that run wasn't put back: " + how + "; it") +
+               " is kept in " + utf8(kept.empty() ? at_start : kept);
+        failed = told = true;
+        if (kept.empty())
+            return log;   // the note stays, and with it the copy (look_at_start)
+    }
+    failed = failed || !ok;
+    DeleteFileW(file.c_str());
+    return told ? log : std::string{};
+}
+
+} // namespace
 namespace {
 // ----------------------------------------- the page in a picture (3.4.0) ----
 // The page drawn by the processor into a picture in memory: the start
@@ -11121,20 +14196,21 @@ Painter cpu_painter(PixelCanvas& canvas, GdiText& text, bool backdrop, bool star
 }
 // ------------------------------------------- from the start menu (3.4.0) ----
 // The page opened from the start menu before the game has loaded (Start
-// Menu's Manage Mods row). Start Menu hands over the keys, the mouse and the
-// pad as its window takes them, and a picture to draw the page into, over its
-// sunset. Keys as in the game, but Menu (Esc, Start) is Back: it asks first,
-// as Back does. The way out goes back to that menu.
+// Menu's Manage Mods row). Start Menu hands over the keys and the mouse as its
+// window takes them, and a picture to draw the page into, over its sunset.
+// Keys as in the game, but Menu (Esc) is Back: it asks first, as Back does.
+// The way out goes back to that menu.
 
 // What Start Menu hands over (ManageModsStartInput's kinds).
 enum StartInput {
     kStartKeyDown = 1,   // a: the key (a virtual key), b: Shift 1, Ctrl 2, Alt 4, c: 1 a repeat
     kStartKeyUp,         // a: the key
     kStartMove,          // the mouse moved: a, b where to, in the picture's pixels
-    kStartButtonDown,    // a mouse button: a, b where; c: 0 the left, 1 the right
+    kStartButtonDown,    // a mouse button: a, b where; c: 0 the left, 1 the right, 2 the wheel's, 3 and 4 the side ones (3.9.0)
     kStartButtonUp,
     kStartWheel,         // a: notches turned (away from the user: more than 0), b, c where
-    kStartPad            // the pad, every 16 to 30 ms: a its buttons, b and c its left stick (x, y)
+    kStartPad,           // a controller, which Start Menu up to 1.5.1 hands over: not taken since 3.8.0
+    kStartAway           // the window hasn't the keyboard any more: another one came in front (3.9.0)
 };
 
 struct StartMenuPage {
@@ -11143,12 +14219,6 @@ struct StartMenuPage {
     std::vector<std::pair<uint32_t, Act>> keys;
     PageLayout layout;              // where the page's parts were drawn last: the mouse finds them there
     bool own_backdrop = false;      // the game's look over its own backdrop (Open's flag 1); else the start menu's
-    // The pad: its buttons last time (the left stick as the D-pad), the
-    // direction held and when it repeats.
-    bool pad_seen = false;
-    WORD pad_prev = 0;
-    int pad_held = -1;
-    double pad_next = 0.0;
     // The keys seen going down since the page opened: a key held as it
     // opened (Enter, which picked the row) repeats in, and counts once let go.
     std::vector<uint32_t> down;
@@ -11182,48 +14252,18 @@ void start_page_open(StartMenuPage& s, std::vector<ModRow> mods, const std::wstr
     s.page.mods = std::move(mods);
     s.page.root = root;
     s.page.layouts = env.layouts;
-    s.keys = start_keys(env.controls);
-    s.page.back_key = back_key_name(s.keys);
-    s.page.alt_key = alt_key_name(s.keys, s.page.layouts);
+    s.page.keeps_keys = true;   // (Start Menu's window has the keys, not the game's)
+    s.keys = start_keys(menus_controls(env));
+    name_keys(s.page, s.keys);
     s.env = std::move(env);
     s.own_backdrop = own_backdrop;
-}
-
-// The pad's buttons with the left stick tilted as the D-pad (as the game's
-// pause menu takes it).
-WORD start_pad_buttons(int buttons, int lx, int ly)
-{
-    WORD b = static_cast<WORD>(buttons & 0xffff);
-    constexpr int tilt = 22000;
-    if (ly > tilt)
-        b |= XINPUT_GAMEPAD_DPAD_UP;
-    if (ly < -tilt)
-        b |= XINPUT_GAMEPAD_DPAD_DOWN;
-    if (lx < -tilt)
-        b |= XINPUT_GAMEPAD_DPAD_LEFT;
-    if (lx > tilt)
-        b |= XINPUT_GAMEPAD_DPAD_RIGHT;
-    return b;
-}
-
-int pad_direction(WORD buttons)
-{
-    if (buttons & XINPUT_GAMEPAD_DPAD_UP)
-        return kUp;
-    if (buttons & XINPUT_GAMEPAD_DPAD_DOWN)
-        return kDown;
-    if (buttons & XINPUT_GAMEPAD_DPAD_LEFT)
-        return kLeft;
-    if (buttons & XINPUT_GAMEPAD_DPAD_RIGHT)
-        return kRight;
-    return -1;
 }
 
 // What the mouse changes on the page: when it differs, the picture does.
 auto start_mouse_marks(const Page& p)
 {
     return std::make_tuple(p.mod, p.mode, p.row, p.on_buttons, p.button, p.mod_top, p.row_top, p.bar_hover,
-                           p.tab_hover, p.drag, p.pad, p.status, p.close);
+                           p.tab_hover, p.drag, p.status, p.close);
 }
 
 // After an input: what the page said and the settings shown or closed go to
@@ -11251,7 +14291,7 @@ void start_tell(StartMenuPage& s)
 int start_input(StartMenuPage& s, int kind, int a, int b, int c, double now)
 {
     Page& page = s.page;
-    if (page.close)
+    if (page.close || kind == kStartPad)
         return 0;
     const auto before = start_mouse_marks(page);
     bool acted = false;
@@ -11264,20 +14304,18 @@ int start_input(StartMenuPage& s, int kind, int a, int b, int c, double now)
             break;   // held as the page opened
         if (!seen)
             s.down.push_back(vk);
-        page.pad = false;   // the keyboard is what is used now
         const auto key = std::find_if(s.keys.begin(), s.keys.end(), [&](const auto& k) { return k.first == vk; });
         if (page.capture) {
-            // Back (Esc, Backspace, B's key) cancels; any other key is the new one.
-            if (repeat)
-                break;
-            if (key != s.keys.end() && key->second == kBack)
-                page_act(page, kBack, s.env, now);
-            else
-                page_key(page, static_cast<uint32_t>(a), static_cast<uint32_t>(b), s.env);
+            // Back (Esc, Backspace) cancels; any other key is the new one (wait_key).
+            wait_key(page, static_cast<uint32_t>(a), static_cast<uint32_t>(b), true, repeat,
+                     key != s.keys.end() ? static_cast<int>(key->second) : -1, s.env, now);
+            // The key that ended the wait does nothing more until it is let go (PgDn held would run on).
+            if (!page.capture)
+                s.down.erase(std::remove(s.down.begin(), s.down.end(), vk), s.down.end());
             acted = true;
             break;
         }
-        if (b & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT))
+        if (held_with(vk, static_cast<uint32_t>(b)) & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT))
             break;
         if (key == s.keys.end())
             break;
@@ -11291,13 +14329,15 @@ int start_input(StartMenuPage& s, int kind, int a, int b, int c, double now)
     case kStartKeyUp: {
         const uint32_t vk = plain_vk(static_cast<uint32_t>(a));
         s.down.erase(std::remove(s.down.begin(), s.down.end(), vk), s.down.end());
+        if (page.capture) {
+            wait_key(page, static_cast<uint32_t>(a), 0, false, false, -1, s.env, now);
+            acted = true;
+        }
         break;
     }
     case kStartMove: {
         const double x = a, y = b;
         const bool moved = std::fabs(x - s.mouse_x) >= 1.0 || std::fabs(y - s.mouse_y) >= 1.0;
-        if (s.mouse_seen && (std::fabs(x - s.mouse_x) >= 3.0 || std::fabs(y - s.mouse_y) >= 3.0))
-            page.pad = false;   // the mouse is what is used now
         if (page.drag != kNoBar) {
             if (moved)
                 page_drag(page, s.layout, y);
@@ -11310,11 +14350,13 @@ int start_input(StartMenuPage& s, int kind, int a, int b, int c, double now)
         break;
     }
     case kStartButtonDown: {
-        page.pad = false;
         s.mouse_x = a;
         s.mouse_y = b;
         s.mouse_seen = true;
-        page_click(page, s.layout, a, b, c != 0, s.env, now);
+        if (c > 1)
+            wait_mouse(page, c == 2 ? VK_MBUTTON : c == 3 ? VK_XBUTTON1 : VK_XBUTTON2, s.env, now);
+        else
+            page_click(page, s.layout, a, b, c != 0, s.env, now);
         acted = true;
         break;
     }
@@ -11323,55 +14365,20 @@ int start_input(StartMenuPage& s, int kind, int a, int b, int c, double now)
             page.drag = kNoBar;   // let go of a scrollbar
         break;
     case kStartWheel:
-        if (a != 0)
+        if (a != 0 && page.capture) {
+            wait_mouse(page, a > 0 ? kWheelUp : kWheelDown, s.env, now);
+            acted = true;
+        } else if (a != 0 && wheel_moves(page, now)) {
             page_wheel(page, s.layout, a, true, b, c);
-        break;
-    case kStartPad: {
-        const WORD buttons = start_pad_buttons(a, b, c);
-        if (!s.pad_seen) {
-            // Held as the page opened (A, which picked the row) counts once let go.
-            s.pad_seen = true;
-            s.pad_prev = buttons;
-            s.pad_held = pad_direction(buttons);
-            if (buttons & XINPUT_GAMEPAD_A)
-                page.pad = true;
-            break;
         }
-        const WORD pressed = static_cast<WORD>(buttons & ~s.pad_prev);
-        s.pad_prev = buttons;
-        if (pressed)
-            page.pad = true;   // the pad is what is used now
-        const int dir = pad_direction(buttons);
-        if (dir != s.pad_held) {
-            s.pad_held = dir;
-            if (dir >= 0) {
-                page.repeats = 0;
-                page_act(page, static_cast<Act>(dir), s.env, now);
-                s.pad_next = now + 0.40;
-                acted = true;
-            }
-        } else if (dir >= 0 && repeats(page, static_cast<Act>(dir)) && now >= s.pad_next) {
-            ++page.repeats;
-            page_act(page, static_cast<Act>(dir), s.env, now);
-            s.pad_next = now + 0.09;
+        break;
+    case kStartAway:
+        s.down.clear();   // (let go elsewhere)
+        if (waits_for_any(page)) {
+            page_act(page, kBack, s.env, now);
             acted = true;
         }
-        const struct {
-            WORD button;
-            Act act;
-        } presses[] = {{XINPUT_GAMEPAD_A, kAccept},
-                       {XINPUT_GAMEPAD_B, kBack},
-                       {XINPUT_GAMEPAD_X, kExtra},
-                       {XINPUT_GAMEPAD_Y, kAlt},
-                       {XINPUT_GAMEPAD_START, kBack}};
-        for (const auto& press : presses) {
-            if ((pressed & press.button) && !page.close) {
-                page_act(page, press.act, s.env, now);
-                acted = true;
-            }
-        }
         break;
-    }
     default:
         break;
     }
@@ -11455,18 +14462,6 @@ using GetUiBridge = int(VISE_CALL*)(void* out_bridge, uint32_t bridge_size);
 
 constexpr uint32_t kBackdropW = 128, kBackdropH = 72;
 
-// A pad, through XInput (System32's, by its full path: the game's folder has
-// an xinput1_4.dll of its own, VODKA's).
-struct Pad {
-    bool tried = false;
-    DWORD(WINAPI* get)(DWORD, XINPUT_STATE*) = nullptr;
-    bool connected[XUSER_MAX_COUNT] = {};
-    double next_probe[XUSER_MAX_COUNT] = {};
-    WORD prev = 0;              // the buttons last frame
-    int held = -1;              // the direction held (an Act), -1: none
-    double next_repeat = 0.0;
-};
-
 struct KeyEvent {
     uint32_t vk = 0;
     bool down = false;
@@ -11477,11 +14472,17 @@ struct KeyEvent {
 struct Plugin {
     const vise_host_api_v1* host = nullptr;
     vise_handle_t entry{};
+    vise_handle_t line_entry{};         // a mod's own line above it (3.10.0) ...
+    OwnLine line;                       // ... whose it is and what it says; set before the line is there
+    vise_handle_t page_entry{};         // the one of the two the page was opened by
     vise_handle_t key_handle{};
     vise_handle_t hud_handle{};
     vise_handle_t tick_handle{};
     std::atomic<bool> have_entry{false};    // set by the first script tick (or at load without one)
+    std::atomic<bool> have_line{false};     // a mod has its own line
+    std::string row_label = kRowLabel, quit_label = kQuitLabel;   // the two rows' names in the pause menu
     std::atomic<bool> row_pending{false};   // the row waits for the first script tick
+    int icon_tries = 0;                 // script ticks left to step in for the rows without icons (3.10.0)
     bool have_key = false;
     bool have_hud = false;
     bool have_tick = false;
@@ -11535,21 +14536,27 @@ struct Plugin {
     std::vector<std::pair<uint32_t, Act>> keys;   // the keys that work the page
     std::vector<KeyEvent> events;       // from the key callback, for the overlay thread
     std::vector<uint32_t> wait_up;      // keys held when the page opened: no presses until let go
-    Pad pad;
     std::vector<Pending> pending;       // what the page changed and didn't save when it last closed (Menu)
     PageLayout layout;                  // where the page's parts were drawn last: the mouse finds them there
     bool mouse_left = false;            // the mouse's buttons last frame
     bool mouse_right = false;
+    bool mouse_more[3] = {};            // the wheel's and the two at the side (3.9.0)
     bool mouse_seen = false;            // where the cursor was last frame, in the overlay's pixels
     double mouse_x = 0.0, mouse_y = 0.0;
     int wheel_rest = 0;                 // the wheel turned less than a notch so far (a fine wheel, a touchpad)
     bool wheel_tried = false;           // the wheel's hook was tried, this time the page is up
     int wheel_seen = 0;                 // notches the wheel turned while the page was up (for the log)
     bool vodka_open = false;            // VODKA's settings (F10) were open last frame: the page took no input
+    // What the game's window says of the page (ModPageOpen; 3.9.0): 0 nothing,
+    // 1 it is up, 2 it waits for a key; on which window, and when it last waited.
+    int told_open = 0;
+    HWND told_window = nullptr;
+    double waited_at = 0.0;
+    bool over = false;                  // shut down: it says nothing any more
     uint32_t canvas = 0;                // the backdrop
     bool canvas_tried = false;
 
-    // Save & Quit (3.2.0): its row, its popup and the save it waits for.
+    // Quit (3.2.0; Save & Quit): its row, its popup and the save it waits for.
     vise_handle_t quit_entry{};
     std::atomic<bool> have_quit_entry{false};
     std::atomic<bool> quit_consuming{false};    // the pause menu's commands go to its popup
@@ -11563,6 +14570,7 @@ struct Plugin {
     bool quit_have_saves = false;       // a saves folder was found then
     bool quit_tried = false;            // a try didn't save: the next popup offers Quit anyway
     std::string quit_tried_why;         // why it didn't
+    RunStart run_start;                 // the autosave from before this run, for Quit without saving
     // The overlay thread's (under mutex):
     std::vector<Control> quit_controls; // VODKA's keys as the popup opened
     std::vector<HKL> quit_layouts;      // the keyboard's layouts then
@@ -11603,14 +14611,6 @@ struct Plugin {
     std::mutex street_mutex;
     std::pair<std::string, std::string> street_rep;   // under street_mutex: the Rep and Next rows' text
 
-    // 3.3.0: what is used now, the pad or the keyboard and the mouse (the
-    // hints name its buttons): a key from the key callback, a pad's button,
-    // the mouse moved or clicked.
-    std::atomic<bool> pad_used{false};
-    WORD device_buttons = 0;            // the pad's buttons last seen (overlay thread)
-    POINT device_cursor{};              // the cursor last seen, and its buttons (overlay thread)
-    bool device_cursor_seen = false;
-    bool device_mouse_down = false;
     uint32_t palm_canvas = 0;           // the palms of the game's Settings page
     bool palm_tried = false;
     int f10_percent = 100;              // VODKA's settings' size (their menu_scale), read every second while open
@@ -11788,50 +14788,60 @@ std::vector<Control> vodka_controls(const std::wstring& runner)
     return bindings ? read_controls(*bindings) : std::vector<Control>{};
 }
 
-// All pads' buttons together, the left stick folded into the D-pad.
-WORD pad_buttons(Pad& pad, double now)
+// Whether the mod of the mods folder's folder `folder` (its name) runs: a file of
+// that name is loaded from there or from the plugins folder (`files`: loaded_files).
+bool folder_runs(const std::vector<std::wstring>& files, const std::wstring& root, const std::wstring& folder)
 {
-    if (!pad.tried) {
-        pad.tried = true;
-        wchar_t system[MAX_PATH] = {};
-        const UINT n = GetSystemDirectoryW(system, MAX_PATH);
-        for (const wchar_t* name : {L"\\xinput1_4.dll", L"\\xinput9_1_0.dll"}) {
-            if (n == 0 || n >= MAX_PATH)
-                break;
-            if (HMODULE dll = LoadLibraryW((std::wstring(system) + name).c_str())) {
-                pad.get = reinterpret_cast<DWORD(WINAPI*)(DWORD, XINPUT_STATE*)>(GetProcAddress(dll, "XInputGetState"));
-                if (pad.get)
-                    break;
-            }
+    const std::wstring mods = leaf(path_key(root));   // (the folder's name: is_loaded has why)
+    const std::wstring key = match_name(folder);
+    return std::any_of(files.begin(), files.end(), [&](const std::wstring& f) {
+        const std::wstring where = leaf(parent(f));
+        return (where == mods || where == L"mods" || where == L"plugins") && match_name(stem_of(leaf(f))) == key;
+    });
+}
+
+// The keys that work the game: VODKA's, or those of a mod in its place while it
+// runs (`files`: loaded_files) (3.9.0).
+void take_controls(Env& env, const std::wstring& runner, const std::wstring& root,
+                   const std::vector<std::wstring>& files)
+{
+    env.alt_gr = [] { return key_down(VK_RMENU); };
+    ModControls own =
+        mod_controls(root, env, [&](const std::wstring& folder) { return folder_runs(files, root, folder); });
+    env.keys_by = std::move(own.mod);
+    env.menus = std::move(own.controls);
+    env.controls = env.keys_by.empty() ? vodka_controls(runner) : std::vector<Control>{};
+}
+
+// A mod's own page saves by itself (3.10.0). True: it did.
+bool save_own(Plugin& p, double now, bool at_once)
+{
+    const std::optional<std::string> before =
+        p.pending.empty() || p.page.mods.empty() ? std::nullopt : p.page.mods[0].disk;
+    if (!save_itself(p.page, p.env, now, at_once))
+        return false;
+    for (Pending& kept : p.pending)
+        follow_save(kept, p.page.mods[0], before, p.env);
+    p.pending.erase(std::remove_if(p.pending.begin(), p.pending.end(),
+                                   [](const Pending& k) { return !k.draft && k.on == k.want_on && !k.mend; }),
+                    p.pending.end());
+    return true;
+}
+
+// What the page changed and didn't save, for the next time it opens. A mod's own
+// page leaves what the list's kept (3.10.0).
+void keep_pending(Plugin& p)
+{
+    std::vector<Pending> left = pending_of(p.page);
+    for (Pending& n : left)
+        n.own = p.page.alone;
+    if (p.page.alone) {
+        for (Pending& before : p.pending) {
+            if (std::none_of(left.begin(), left.end(), [&](const Pending& n) { return n.key == before.key; }))
+                left.push_back(std::move(before));
         }
     }
-    if (!pad.get)
-        return 0;
-    WORD buttons = 0;
-    for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
-        // An empty slot is slow to ask: once a second.
-        if (!pad.connected[i] && now < pad.next_probe[i])
-            continue;
-        XINPUT_STATE state{};
-        if (pad.get(i, &state) != ERROR_SUCCESS) {
-            pad.connected[i] = false;
-            pad.next_probe[i] = now + 1.0;
-            continue;
-        }
-        pad.connected[i] = true;
-        WORD b = state.Gamepad.wButtons;
-        constexpr SHORT tilt = 22000;
-        if (state.Gamepad.sThumbLY > tilt)
-            b |= XINPUT_GAMEPAD_DPAD_UP;
-        if (state.Gamepad.sThumbLY < -tilt)
-            b |= XINPUT_GAMEPAD_DPAD_DOWN;
-        if (state.Gamepad.sThumbLX < -tilt)
-            b |= XINPUT_GAMEPAD_DPAD_LEFT;
-        if (state.Gamepad.sThumbLX > tilt)
-            b |= XINPUT_GAMEPAD_DPAD_RIGHT;
-        buttons |= b;
-    }
-    return buttons;
+    p.pending = std::move(left);
 }
 
 void start_close(Plugin& p)
@@ -11840,7 +14850,7 @@ void start_close(Plugin& p)
     p.closing = true;
     p.let_go_at = 0.0;
     p.events.clear();
-    p.pending = pending_of(p.page);
+    keep_pending(p);
     write_log(VISE_LOG_INFO, p.pending.empty()
                                  ? std::string(p.page.restart ? "page closed: the game restarts" : "page closed")
                                  : "page closed; " + std::to_string(p.pending.size()) +
@@ -11851,7 +14861,7 @@ void finish_close(Plugin& p)
 {
     p.closing = false;
     p.watching = false;
-    const vise_status_t status = p.host->return_to_pause_entry(p.host->ctx, p.entry);
+    const vise_status_t status = p.host->return_to_pause_entry(p.host->ctx, p.page_entry);
     p.consuming = false;
     if (status != VISE_OK)
         write_log(VISE_LOG_WARN, std::string("giving the pause menu its buttons back: ") + status_name(status));
@@ -11863,20 +14873,37 @@ void finish_close(Plugin& p)
 void close_with_menu(Plugin& p, uint32_t frames)
 {
     const bool was_open = p.open;
-    if (was_open)
-        p.pending = pending_of(p.page);
+    if (was_open) {
+        (void)save_own(p, seconds(), true);   // (what isn't yet)
+        keep_pending(p);
+    }
     p.open = false;
     p.closing = false;
     p.watching = false;
     p.events.clear();
     p.wait_up.clear();
-    const vise_status_t status = p.host->set_pause_page_active(p.host->ctx, p.entry, 0);
+    const vise_status_t status = p.host->set_pause_page_active(p.host->ctx, p.page_entry, 0);
     p.consuming = false;
     write_log(VISE_LOG_INFO, std::string(was_open ? "page closed: " : "") + "the game closed its pause menu (" +
                                  std::to_string(frames) +
                                  " game frames went by); its Menu button (Start, Esc under VODKA) does that");
     if (status != VISE_OK)
         write_log(VISE_LOG_WARN, std::string("letting the pause entry go: ") + status_name(status));
+}
+
+// The keys that work the page, as they are now: a mod's own page can have changed
+// them (3.10.0). A key that does something else now counts once it was let go.
+void fresh_keys(Plugin& p)
+{
+    take_controls(p.env, p.runner, p.root, loaded_files());
+    p.page.keeps_keys = !p.env.keys_by.empty();
+    const auto before = std::exchange(p.keys, menu_keys(menus_controls(p.env)));
+    name_keys(p.page, p.keys);
+    for (const auto& k : p.keys) {
+        if (std::find(before.begin(), before.end(), k) == before.end() && key_down(k.first) &&
+            std::find(p.wait_up.begin(), p.wait_up.end(), k.first) == p.wait_up.end())
+            p.wait_up.push_back(k.first);
+    }
 }
 
 // The keyboard's keys, in the order they came.
@@ -11891,20 +14918,21 @@ void take_keys(Plugin& p, double now)
                 p.wait_up.erase(held);
             continue;
         }
-        if (!e.down || p.page.close)
+        if (p.page.close)
             continue;
         const auto key = std::find_if(p.keys.begin(), p.keys.end(), [&](const auto& k) { return k.first == vk; });
         if (p.page.capture) {
-            // Back (B, Backspace) cancels and Menu (Esc) closes; any other key is the new one.
-            if (e.repeat)
-                continue;
-            if (key != p.keys.end() && (key->second == kBack || key->second == kClose))
-                page_act(p.page, key->second, p.env, now);
-            else
-                page_key(p.page, e.vk, e.held, p.env);
+            // Back (Backspace) cancels and Menu (Esc) closes; any other key is the new one (wait_key).
+            wait_key(p.page, e.vk, e.held, e.down, e.repeat, key != p.keys.end() ? static_cast<int>(key->second) : -1, p.env,
+                     now);
+            // The key that ended the wait does nothing more until it is let go (PgDn held would run on).
+            if (!p.page.capture && e.down)
+                p.wait_up.push_back(vk);
             continue;
         }
-        if (e.held & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT))
+        if (!e.down)
+            continue;
+        if (held_with(vk, e.held) & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT))
             continue;
         if (key == p.keys.end())
             continue;
@@ -11916,48 +14944,6 @@ void take_keys(Plugin& p, double now)
         page_act(p.page, key->second, p.env, now);
     }
     p.events.clear();
-}
-
-// The pads' buttons: presses, and up and down (left and right on a number)
-// repeating while held.
-void take_pad(Plugin& p, WORD buttons, double now)
-{
-    Pad& pad = p.pad;
-    const WORD pressed = static_cast<WORD>(buttons & ~pad.prev);
-    pad.prev = buttons;
-    int dir = -1;
-    if (buttons & XINPUT_GAMEPAD_DPAD_UP)
-        dir = kUp;
-    else if (buttons & XINPUT_GAMEPAD_DPAD_DOWN)
-        dir = kDown;
-    else if (buttons & XINPUT_GAMEPAD_DPAD_LEFT)
-        dir = kLeft;
-    else if (buttons & XINPUT_GAMEPAD_DPAD_RIGHT)
-        dir = kRight;
-    if (dir != pad.held) {
-        pad.held = dir;
-        if (dir >= 0 && !p.page.close) {
-            p.page.repeats = 0;
-            page_act(p.page, static_cast<Act>(dir), p.env, now);
-            pad.next_repeat = now + 0.40;
-        }
-    } else if (dir >= 0 && repeats(p.page, static_cast<Act>(dir)) && now >= pad.next_repeat && !p.page.close) {
-        ++p.page.repeats;
-        page_act(p.page, static_cast<Act>(dir), p.env, now);
-        pad.next_repeat = now + 0.09;
-    }
-    const struct {
-        WORD button;
-        Act act;
-    } presses[] = {{XINPUT_GAMEPAD_A, kAccept},
-                   {XINPUT_GAMEPAD_B, kBack},
-                   {XINPUT_GAMEPAD_X, kExtra},
-                   {XINPUT_GAMEPAD_Y, kAlt},
-                   {XINPUT_GAMEPAD_START, kClose}};
-    for (const auto& press : presses) {
-        if ((pressed & press.button) && !p.page.close)
-            page_act(p.page, press.act, p.env, now);
-    }
 }
 
 Painter overlay_painter(Plugin& p, const vise_draw_api_v1* draw)
@@ -12127,6 +15113,14 @@ void take_mouse(Plugin& p, const vise_draw_api_v1* draw, double now)
         page_click(p.page, p.layout, x, y, true, p.env, now);
     p.mouse_left = left;
     p.mouse_right = right;
+    // Its other buttons while the page waits for a key that can be any (3.9.0).
+    constexpr uint32_t more[] = {VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    for (std::size_t i = 0; i < std::size(more); ++i) {
+        const bool down = key_down(more[i]);
+        if (ours && down && !p.mouse_more[i] && !p.page.close)
+            wait_mouse(p.page, more[i], p.env, now);
+        p.mouse_more[i] = down;
+    }
     // The wheel last (a click this frame went by the list as it was drawn),
     // in whole notches.
     if (ours && wheel != 0 && !p.page.close) {
@@ -12135,43 +15129,21 @@ void take_mouse(Plugin& p, const vise_draw_api_v1* draw, double now)
         p.wheel_rest -= notches * WHEEL_DELTA;
         if (notches != 0) {
             p.wheel_seen += notches < 0 ? -notches : notches;
-            page_wheel(p.page, p.layout, notches, have, x, y);
+            if (p.page.capture) {
+                wait_mouse(p.page, notches > 0 ? kWheelUp : kWheelDown, p.env, now);
+            } else if (wheel_moves(p.page, now)) {
+                page_wheel(p.page, p.layout, notches, have, x, y);
+            }
         }
     }
 }
 
-// What is used now (3.3.0): a pad's button pressed makes it the pad; the
-// mouse moved or a mouse button pressed makes it the keyboard and the mouse
-// (a key does too, in the key callback). The overlay thread, every frame the
-// page or Save & Quit's popup is up.
-void track_device(Plugin& p, WORD buttons)
-{
-    if (buttons & static_cast<WORD>(~p.device_buttons))
-        p.pad_used.store(true, std::memory_order_relaxed);
-    p.device_buttons = buttons;
-    const bool front = game_in_front();
-    POINT at{};
-    if (front && GetCursorPos(&at)) {
-        if (p.device_cursor_seen && (std::abs(at.x - p.device_cursor.x) >= 3 || std::abs(at.y - p.device_cursor.y) >= 3))
-            p.pad_used.store(false, std::memory_order_relaxed);
-        p.device_cursor = at;
-        p.device_cursor_seen = true;
-    } else {
-        p.device_cursor_seen = false;
-    }
-    const auto [left, right] = mouse_buttons();
-    const bool down = front && (left || right);
-    if (down && !p.device_mouse_down)
-        p.pad_used.store(false, std::memory_order_relaxed);
-    p.device_mouse_down = down;
-}
-
-// VODKA's own settings (F10) take the keys, the mouse and the pad while they
+// VODKA's own settings (F10) take the keys and the mouse while they
 // are open (vodka_settings_in): the page takes none of them then, and steps
 // aside. It isn't drawn (VISE draws over VODKA's own pictures, so the page
 // would hide them), and comes back as it was once they close. What is held as
 // they close (their Esc, a button) counts once let go. True: they are open.
-bool vodka_settings_take(Plugin& p, WORD buttons, double now)
+bool vodka_settings_take(Plugin& p)
 {
     HWND front = GetForegroundWindow();
     DWORD pid = 0;
@@ -12181,7 +15153,7 @@ bool vodka_settings_take(Plugin& p, WORD buttons, double now)
     if (open) {
         if (!p.vodka_open) {
             p.vodka_open = true;
-            write_log(VISE_LOG_INFO, "VODKA's settings (F10) are open: the page takes no keys, mouse or pad until they "
+            write_log(VISE_LOG_INFO, "VODKA's settings (F10) are open: the page takes no keys and no mouse until they "
                                      "close");
         }
         p.events.clear();
@@ -12190,13 +15162,6 @@ bool vodka_settings_take(Plugin& p, WORD buttons, double now)
         p.wheel_rest = 0;
         std::tie(p.mouse_left, p.mouse_right) = mouse_buttons();   // held as they close: a click once let go
         p.mouse_seen = false;
-        p.pad.prev = buttons;
-        p.pad.held = (buttons & XINPUT_GAMEPAD_DPAD_UP)      ? kUp
-                     : (buttons & XINPUT_GAMEPAD_DPAD_DOWN)  ? kDown
-                     : (buttons & XINPUT_GAMEPAD_DPAD_LEFT)  ? kLeft
-                     : (buttons & XINPUT_GAMEPAD_DPAD_RIGHT) ? kRight
-                                                             : -1;
-        p.pad.next_repeat = now + 0.40;
         return true;
     }
     if (p.vodka_open) {
@@ -12206,7 +15171,7 @@ bool vodka_settings_take(Plugin& p, WORD buttons, double now)
             if (key_down(k.first) && std::find(p.wait_up.begin(), p.wait_up.end(), k.first) == p.wait_up.end())
                 p.wait_up.push_back(k.first);
         }
-        write_log(VISE_LOG_INFO, "VODKA's settings (F10) are closed: the page is back, with the keys, the mouse and the pad");
+        write_log(VISE_LOG_INFO, "VODKA's settings (F10) are closed: the page is back, with the keys and the mouse");
     }
     return false;
 }
@@ -12374,8 +15339,8 @@ void wheel_hook_while(Plugin& p, bool up)
     }
 }
 
-// ------------------------------------------------- Save & Quit (3.2.0) ----
-// (How it goes: the Save & Quit part before the plugin's own code.)
+// ----------------------------------------- Quit (3.2.0; Save & Quit) ----
+// (How it goes: the Quit part before the plugin's own code.)
 
 // The game's functions it calls (GTA VI 1.0.2.1, as VISE's verified list has
 // them). "h" is an entity's 16-byte handle (two slots); the player is
@@ -12419,9 +15384,9 @@ bool native(Plugin& p, uint64_t hash, const char* name, std::initializer_list<ui
         return true;
     if (std::find(p.check_failed.begin(), p.check_failed.end(), name) == p.check_failed.end()) {
         p.check_failed.push_back(name);
-        write_log(VISE_LOG_WARN, std::string("Save & Quit: VISE refused ") + name + " (" +
+        write_log(VISE_LOG_WARN, std::string("Quit: VISE refused ") + name + " (" +
                                      (status == VISE_OK ? std::string("no value back") : status_name(status)) +
-                                     "); Save & Quit goes without it (logged once)");
+                                     "); Quit goes without it (logged once)");
     }
     return false;
 }
@@ -12507,18 +15472,32 @@ std::string player_place(Plugin& p)
 // It goes to the window in front. VODKA reads its keyboard pad with
 // GetAsyncKeyState, which sees such a key; a message posted to the game's
 // window would not reach it.
+// Ctrl, Alt and the Windows key have to be let go first (a mod can have one of
+// them for the menus' A, which pressed Save & Quit): with them Esc is Windows'
+// own. Held on, nothing is pressed, and the popup asks for it (3.9.0).
 void tap_key(uint32_t vk)
 {
     std::thread([vk] {
+        const auto held = [] {
+            return key_down(VK_CONTROL) || key_down(VK_MENU) || key_down(VK_LWIN) || key_down(VK_RWIN);
+        };
+        for (int i = 0; i < 100 && held(); ++i)
+            Sleep(20);
+        if (held() || !game_in_front()) {
+            write_log(VISE_LOG_WARN, std::string("Save & Quit: the pause menu's key wasn't pressed: ") +
+                                         (held() ? "Ctrl, Alt or the Windows key is held" : "another window is in front"));
+            return;
+        }
         INPUT in[1]{};
         in[0].type = INPUT_KEYBOARD;
         in[0].ki.wVk = static_cast<WORD>(vk);
         in[0].ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+        in[0].ki.dwFlags = is_extended(vk) ? KEYEVENTF_EXTENDEDKEY : 0;   // Home, not Num 7 (3.9.0)
         if (SendInput(1, in, sizeof(INPUT)) != 1)
             write_log(VISE_LOG_WARN, "Save & Quit: Windows didn't take the key for the pause menu (error " +
                                          std::to_string(GetLastError()) + ")");
         Sleep(120);
-        in[0].ki.dwFlags = KEYEVENTF_KEYUP;
+        in[0].ki.dwFlags |= KEYEVENTF_KEYUP;
         SendInput(1, in, sizeof(INPUT));
     }).detach();
 }
@@ -12538,12 +15517,12 @@ void let_go_quit_page(Plugin& p, bool to_entry)
     const vise_status_t status = to_entry ? p.host->return_to_pause_entry(p.host->ctx, p.quit_entry)
                                           : p.host->set_pause_page_active(p.host->ctx, p.quit_entry, 0);
     if (status != VISE_OK)
-        write_log(VISE_LOG_WARN, std::string("Save & Quit: giving the pause menu its buttons back: ") + status_name(status));
+        write_log(VISE_LOG_WARN, std::string("Quit: giving the pause menu its buttons back: ") + status_name(status));
 }
 
-// The popup's keys, pad and mouse this frame, as the page's actions (the
+// The popup's keys and mouse this frame, as the page's actions (the
 // popup acts on them in order); `pick`: the button the mouse is over now.
-std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD buttons, double now, int& pick)
+std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, double now, int& pick)
 {
     std::vector<Act> acts;
     pick = -1;
@@ -12556,7 +15535,7 @@ std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD button
                 p.wait_up.erase(held);
             continue;
         }
-        if (!e.down || e.repeat || (e.held & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)))
+        if (!e.down || e.repeat || (held_with(vk, e.held) & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)))
             continue;
         if (vk == p.menu_vk && now < p.menu_quiet_until)
             continue;   // the Menu key pressed for the game a moment ago
@@ -12567,18 +15546,6 @@ std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD button
     p.events.clear();
     p.wait_up.erase(std::remove_if(p.wait_up.begin(), p.wait_up.end(), [](uint32_t vk) { return !key_down(vk); }),
                     p.wait_up.end());
-    // The pads: presses only (the D-pad's left and right choose).
-    const WORD pressed = static_cast<WORD>(buttons & ~p.pad.prev);
-    p.pad.prev = buttons;
-    const struct {
-        WORD button;
-        Act act;
-    } presses[] = {{XINPUT_GAMEPAD_DPAD_LEFT, kLeft}, {XINPUT_GAMEPAD_DPAD_RIGHT, kRight}, {XINPUT_GAMEPAD_A, kAccept},
-                   {XINPUT_GAMEPAD_B, kBack},         {XINPUT_GAMEPAD_START, kClose}};
-    for (const auto& press : presses) {
-        if (pressed & press.button)
-            acts.push_back(press.act);
-    }
     // The mouse, while the game's window is in front: the highlight follows
     // it, the left button presses what it points at, the right one is B.
     const auto [left, right] = mouse_buttons();
@@ -12606,10 +15573,6 @@ std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD button
         p.mouse_y = y;
         p.mouse_seen = true;
         if (left && !p.mouse_left) {
-            for (const auto& [b, act] : p.quit_layout.hint_boxes) {
-                if (act >= 0 && hit(b, x, y))
-                    acts.push_back(static_cast<Act>(act));
-            }
             for (std::size_t j = 0; j < p.quit_layout.buttons.size(); ++j) {
                 if (hit(p.quit_layout.buttons[j], x, y)) {
                     pick = static_cast<int>(j);
@@ -12625,8 +15588,8 @@ std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD button
     return acts;
 }
 
-// The overlay thread, every frame (under mutex): Save & Quit's popup or its
-// note, and the popup's keys, pad and mouse. False: it has nothing up.
+// The overlay thread, every frame (under mutex): Quit's popup or its
+// note, and the popup's keys and mouse. False: it has nothing up.
 bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
 {
     const double now = seconds();
@@ -12644,7 +15607,7 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             p.quit.page = false;
             if (p.quit.stage == kQuitAsk || p.quit.stage == kQuitRefused || p.quit.stage == kQuitLeaving ||
                 p.quit.stage == kQuitQuitting) {
-                logs.push_back({VISE_LOG_INFO, std::string("Save & Quit: the game closed its pause menu (its Menu "
+                logs.push_back({VISE_LOG_INFO, std::string("Quit: the game closed its pause menu (its Menu "
                                                            "button) while ") + stage_name(p.quit.stage) +
                                                    ": the popup closed"});
                 p.quit.stage = kQuitOff;
@@ -12669,8 +15632,8 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
                                std::to_string(GetLastError()) + "); close the game yourself, the save is done");
     }
 
-    // Quit anyway: the game should be gone by now. Still here, the popup says
-    // it didn't close, with Ok.
+    // Quitting without saving: the game should be gone by now. Still here, the
+    // popup says it didn't close, with Ok.
     if (q.stage == kQuitQuitting && !q.close_failed && now - q.since >= kQuitCloseWait) {
         {
             std::lock_guard<std::mutex> lock(p.quit_mutex);
@@ -12680,9 +15643,9 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             }
             q = p.quit;
         }
-        write_log(VISE_LOG_WARN, "Save & Quit: the game didn't close within " +
+        write_log(VISE_LOG_WARN, "Quit: the game didn't close within " +
                                      std::to_string(static_cast<int>(kQuitCloseWait)) +
-                                     " s of Quit anyway; the popup says so");
+                                     " s of its window's close; the popup says so");
     }
 
     // A note's time is up.
@@ -12693,17 +15656,15 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
         return false;
     }
 
-    const WORD buttons = pad_buttons(p.pad, now);
-
     // Closed (Ok, Cancel, B): the pause menu gets its commands once the keys
     // that closed the popup were let go a moment, so the same press doesn't
     // go back to the pause menu as well.
-    if (q.stage == kQuitLeaving) {
-        bool held = (buttons & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START)) != 0;
+    // Before the note that asks for the pause menu to be closed too (by_hand).
+    if (q.stage == kQuitLeaving || (q.stage == kQuitResuming && q.by_hand && q.page)) {
+        bool held = false;
         for (const auto& k : p.keys)
             held = held || key_down(k.first);
         held = held || key_down(VK_LBUTTON) || key_down(VK_RBUTTON);
-        p.pad.prev = buttons;
         p.events.clear();
         if (held) {
             p.quit_let_go_at = 0.0;
@@ -12713,29 +15674,45 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             bool back = false;
             {
                 std::lock_guard<std::mutex> lock(p.quit_mutex);
-                if (p.quit.stage == kQuitLeaving && p.quit.page) {
-                    p.quit.stage = kQuitOff;
+                if (p.quit.stage == q.stage && p.quit.page) {
+                    if (q.stage == kQuitLeaving)
+                        p.quit.stage = kQuitOff;
+                    p.quit.since = now;
                     p.quit.page = false;
                     back = true;
                 }
             }
             if (back)
                 let_go_quit_page(p, true);
-            return false;
+            if (q.stage == kQuitLeaving)
+                return false;
         }
-        return true;
+        if (q.stage == kQuitLeaving)
+            return true;
     }
 
-    const bool popup =
-        q.stage == kQuitAsk || q.stage == kQuitRefused || q.stage == kQuitResuming || q.stage == kQuitQuitting;
-    if (popup)
-        track_device(p, buttons);
-    const bool f10_open = popup && vodka_settings_take(p, buttons, now);
+    if (q.stage == kQuitResuming && q.by_hand && !q.page && (p.open || now - q.since >= kQuitByHand)) {
+        bool dropped = false;   // (not once the tick has seen the pause menu closed: the save is on its way)
+        {
+            std::lock_guard<std::mutex> lock(p.quit_mutex);
+            dropped = p.quit.stage == kQuitResuming && !p.quit.menu_gone;
+            if (dropped)
+                p.quit.stage = kQuitOff;
+        }
+        if (dropped) {
+            write_log(VISE_LOG_INFO, "Save & Quit: the pause menu wasn't closed: nothing is saved, the game stays open");
+            return false;
+        }
+    }
+
+    const bool popup = q.stage == kQuitAsk || q.stage == kQuitRefused || (q.stage == kQuitResuming && !q.by_hand) ||
+                       q.stage == kQuitQuitting;
+    const bool f10_open = popup && vodka_settings_take(p);
     if (popup && !f10_open) {
         int pick = -1;
-        const std::vector<Act> acts = quit_input(p, draw, buttons, now, pick);
+        const std::vector<Act> acts = quit_input(p, draw, now, pick);
         QuitDo todo = kQuitStay;
-        std::string quit_why;   // Quit anyway: why it couldn't save
+        std::string quit_as;   // quitting without saving: the button, and why the game couldn't save
         {
             std::lock_guard<std::mutex> lock(p.quit_mutex);
             QuitPopup& Q = p.quit;
@@ -12748,15 +15725,19 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
                         break;
                 }
                 if (todo == kQuitGoBack) {
-                    logs.push_back({VISE_LOG_INFO, std::string("Save & Quit: back to the pause menu (from ") +
+                    logs.push_back({VISE_LOG_INFO, std::string("Quit: back to the pause menu (from ") +
                                                        stage_name(Q.stage) + ")"});
                     Q.stage = kQuitLeaving;
                     Q.since = now;
                     p.quit_let_go_at = 0.0;
                 }
-                if (todo == kQuitGoQuit) {
-                    quit_why = Q.stage == kQuitRefused ? "it can't save: " + Q.refusal.why
-                                                       : "the last try didn't save: " + Q.tried_why;
+                if (todo == kQuitGoQuit || todo == kQuitGoUnsaved) {
+                    quit_as = std::string(todo == kQuitGoQuit ? "Quit anyway" : "Quit without saving") + " pressed" +
+                              (Q.stage == kQuitRefused ? " (it can't save: " + Q.refusal.why + ")"
+                               : Q.tried               ? " (the last try didn't save: " + Q.tried_why + ")"
+                                                       : std::string{});
+                    if (todo == kQuitGoQuit && Q.ignore)
+                        Q.closing = kClosingKept;
                     Q.stage = kQuitQuitting;
                     Q.since = now;
                     Q.button = 0;
@@ -12765,12 +15746,34 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             }
             q = Q;
         }
-        if (todo == kQuitGoQuit) {
-            // Quit anyway: the game's window is told to close now, from the
-            // pause menu (VODKA ends the game; no save is made). The popup
-            // keeps the pause menu's commands while it goes.
+        if (todo == kQuitGoQuit || todo == kQuitGoUnsaved) {
+            // Quit without saving, Quit anyway: the game's window is told to
+            // close now, from the pause menu (VODKA ends the game; no save is
+            // made). The popup keeps the pause menu's commands while it goes.
             p.quit_closed = true;
             const HWND window = game_window();
+            RunStart start;
+            {
+                std::lock_guard<std::mutex> lock(p.quit_mutex);
+                start = p.run_start;
+            }
+            if (todo == kQuitGoQuit) {
+                drop_quit_note(start);   // the last autosave counts
+            } else {
+                // This run's autosaves first (the game stands still behind the
+                // pause menu): the next start goes on from before them. Also
+                // when the game has to be closed by hand.
+                std::string how;
+                const Ignored done = ignore_this_run(start, process_started(), how);
+                logs.push_back({done == kIgnoredNow || !start.why.empty() ? VISE_LOG_INFO : VISE_LOG_WARN,
+                                "Quit without saving: " + how});
+                std::lock_guard<std::mutex> lock(p.quit_mutex);
+                if (p.quit.ignore)
+                    p.quit.closing = done == kIgnoredNow ? kClosingIgnored
+                                     : done == kIgnoredNextStart ? kClosingNextStart
+                                                                 : kClosingNotIgnored;
+                q = p.quit;
+            }
             const bool posted = window && PostMessageW(window, WM_CLOSE, 0, 0);
             const DWORD error = posted ? 0 : GetLastError();
             if (!posted) {
@@ -12785,7 +15788,7 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             for (const AutosaveBox& b : autosaves(folders))
                 where += (where.empty() ? "" : ", ") + utf8(leaf(b.path)) + " at v" + std::to_string(b.version);
             logs.push_back({posted ? VISE_LOG_INFO : VISE_LOG_WARN,
-                            "Save & Quit: Quit anyway pressed (" + quit_why + "): " +
+                            "Quit: " + quit_as + ": " +
                                 (posted    ? std::string("the game closes without saving (its window's close)")
                                  : !window ? std::string("the game's window wasn't found: the popup asks for the game "
                                                          "to be closed by hand")
@@ -12804,13 +15807,19 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             const std::vector<AutosaveBox> before = autosaves(folders);
             const bool front = game_in_front();
             const uint32_t vk = vodka_menu_key(p.quit_controls);
+            p.quit_let_go_at = 0.0;
             {
                 std::lock_guard<std::mutex> lock(p.quit_mutex);
                 if (p.quit.stage == kQuitAsk) {
                     p.quit.stage = kQuitResuming;
+                    p.quit.by_hand = !vk;
                     p.quit.since = now;
                     p.quit_before = before;
                     p.quit_have_saves = !folders.empty();
+                    // The save about to be made is the player's own: nothing of
+                    // a Quit without saving before it (the game didn't close)
+                    // is done to it at the next start.
+                    drop_quit_note(p.run_start);
                 }
                 q = p.quit;
             }
@@ -12819,15 +15828,15 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
                 where += (where.empty() ? "" : ", ") + utf8(leaf(b.path)) + " at v" + std::to_string(b.version);
             if (vk && front) {
                 p.menu_vk = vk;
-                p.menu_quiet_until = now + 0.6;
+                p.menu_quiet_until = now + 2.6;   // (tap_key waits 2 s at most)
                 tap_key(vk);
             }
             logs.push_back({VISE_LOG_INFO,
                             std::string("Save & Quit pressed: ") +
                                 (vk && front ? "the pause menu closes (" + key_cap(vk, p.quit_layouts) +
                                                    ", VODKA's Menu key, pressed for the game)"
-                                             : !vk ? std::string("VODKA has no key for Menu: the popup asks for the "
-                                                                 "pause menu to be closed")
+                                             : !vk ? std::string("no key for Menu that could be pressed: the pause menu "
+                                                                 "has its commands back, and a note asks to close it")
                                                    : std::string("the game's window isn't in front: the popup asks "
                                                                  "for the pause menu to be closed")) +
                                 "; the autosave now: " +
@@ -12845,9 +15854,52 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
         return true;
     if (q.stage == kQuitOff)
         return false;
-    q.pad = p.pad_used.load(std::memory_order_relaxed);
     p.quit_layout = draw_quit(overlay_painter(p, draw), draw->viewport_width, draw->viewport_height, q, now);
     return true;
+}
+
+// A mod in VODKA's place hands the pause menu the keys and the mouse, also with
+// the page over it: the highlight behind it wanders along, and the game closes
+// its pause menu on the Menu key though the page is waiting for a new one. So
+// the game's window says what is up, for such a mod to read (3.9.0): the window
+// property ModPageOpen, 1 while the page or Quit's popup is, 2 while the page
+// waits for a key and until the one pressed is let go (the game is to get
+// nothing then). Gone when they are.
+constexpr wchar_t kPageOpen[] = L"ModPageOpen";
+
+bool any_key_down()
+{
+    for (uint32_t vk = VK_LBUTTON; vk < 0xFFu; ++vk) {
+        if (key_down(vk))
+            return true;
+    }
+    return false;
+}
+
+void tell_open(Plugin& p, double now)
+{
+    if (p.over)
+        return;
+    int say_it = p.consuming.load() || p.quit_consuming.load() ? 1 : 0;
+    if (say_it && p.open && p.page.capture) {
+        p.waited_at = now;
+        say_it = 2;
+    } else if (say_it && p.told_open == 2 && now - p.waited_at < 10.0 && any_key_down()) {
+        say_it = 2;   // the new key, or the Esc that kept the old one
+    }
+    if (say_it == p.told_open)
+        return;
+    const HWND window = p.told_window && IsWindow(p.told_window) ? p.told_window : game_window();
+    if (!say_it) {
+        if (window)
+            RemovePropW(window, kPageOpen);
+        p.told_window = nullptr;
+    } else if (window && SetPropW(window, kPageOpen, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(say_it)))) {
+        p.told_window = window;
+    } else {
+        return;   // tried again the next frame
+    }
+    p.told_open = say_it;
 }
 
 // The overlay thread, every frame: the page's keys and buttons, then the page.
@@ -12858,8 +15910,9 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
         return;
     std::lock_guard<std::mutex> lock(p->mutex);
     wheel_hook_while(*p, p->open && !p->closing);
+    tell_open(*p, seconds());
     if (quit_hud(*p, draw))
-        return;   // Save & Quit's popup or note is up (the page can't be: one pause row at a time)
+        return;   // Quit's popup or note is up (the page can't be: one pause row at a time)
     if (!p->open && !p->closing)
         return;
     if (const uint32_t frames = p->ran.exchange(0)) {
@@ -12867,13 +15920,11 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
         return;
     }
     const double now = seconds();
-    const WORD buttons = pad_buttons(p->pad, now);
     if (p->closing) {
         // The pause menu gets its commands back once the keys that close the
         // page were let go a moment: the same press must not go back there.
-        // (A closes it too now: Ok on the way out; a click, the mouse's buttons.)
-        bool held = (buttons & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_X | XINPUT_GAMEPAD_Y |
-                                XINPUT_GAMEPAD_START)) != 0;
+        // (Enter closes it too: Ok on the way out; a click, the mouse's buttons.)
+        bool held = false;
         for (const auto& k : p->keys)
             held = held || key_down(k.first);
         held = held || key_down(VK_LBUTTON) || key_down(VK_RBUTTON);
@@ -12883,22 +15934,23 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
             p->let_go_at = now;
         else if (now - p->let_go_at >= 0.12)
             finish_close(*p);
-        p->pad.prev = buttons;
         p->events.clear();
         return;
     }
-    track_device(*p, buttons);
-    const bool f10_open = vodka_settings_take(*p, buttons, now);
+    const bool f10_open = vodka_settings_take(*p);
     if (!f10_open) {
+        wait_in_front(p->page, game_in_front(), p->env, now);
         take_keys(*p, now);
         // A key let go while its message went astray counts again too.
         p->wait_up.erase(std::remove_if(p->wait_up.begin(), p->wait_up.end(), [](uint32_t vk) { return !key_down(vk); }),
                          p->wait_up.end());
-        take_pad(*p, buttons, now);
         take_mouse(*p, draw, now);
     }
+    if (save_own(*p, now, p->page.close) && !p->page.close)
+        fresh_keys(*p);   // (closing it waits for the keys that closed it, as they were)
     // A mod's settings shown (its Settings tab) and closed go to the log too.
-    if (p->page.mode != p->mode_said || (p->page.mode == kWindow && p->page.mod != p->mod_said)) {
+    if (!p->page.alone &&
+        (p->page.mode != p->mode_said || (p->page.mode == kWindow && p->page.mod != p->mod_said))) {
         if (p->page.mode == kWindow && !p->page.mods.empty())
             write_log(VISE_LOG_INFO, "settings shown: " + p->page.mods[static_cast<std::size_t>(p->page.mod)].name);
         else if (p->mode_said == kWindow)
@@ -12921,7 +15973,6 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
     if (draw->size < offsetof(vise_draw_api_v1, measure_text) + sizeof(void*) || !draw->draw_rect ||
         !draw->draw_rect_outline || !draw->draw_text || !draw->measure_text)
         return;
-    p->page.pad = p->pad_used.load(std::memory_order_relaxed);
     const Painter paint = overlay_painter(*p, draw);
     const float W = draw->viewport_width, H = draw->viewport_height;
     if (!f10_open) {
@@ -12930,7 +15981,7 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
     }
     // VODKA's settings (F10) are open: the page stays, drawn around them
     // (VISE draws over VODKA: not where they are) and dimmed, as they have
-    // the keys, the mouse and the pad.
+    // the keys and the mouse.
     const int percent = vodka_menu_percent(*p, now);
     const Box hole = vodka_settings_box(W, H, percent);
     if (!p->f10_around_told) {
@@ -13011,8 +16062,6 @@ void VISE_CALL on_event(void* user, vise_str_view_t name, vise_str_view_t payloa
 void VISE_CALL on_key(void* user, uint32_t vk, int32_t down, uint32_t modifiers)
 {
     auto* p = static_cast<Plugin*>(user);
-    if (p && down && !(modifiers & VISE_KEY_MOD_REPEAT))
-        p->pad_used.store(false, std::memory_order_relaxed);   // a key: the keyboard is what is used now
     if (!p || (!p->consuming.load() && !p->quit_consuming.load()))
         return;
     std::lock_guard<std::mutex> lock(p->mutex);
@@ -13027,10 +16076,10 @@ void VISE_CALL on_key(void* user, uint32_t vk, int32_t down, uint32_t modifiers)
 // the pause menu opened (Map has its focus first).
 constexpr double kGameRuns = 0.3;
 
-// A/Enter on the row: the page opens, and the pause menu's commands go to it.
-int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
+// A/Enter on the row, or on a mod's own line above it (`line`, 3.10.0): the page
+// opens, and the pause menu's commands go to it.
+int32_t open_from(Plugin* p, vise_handle_t entry, bool line)
 {
-    auto* p = static_cast<Plugin*>(user);
     if (!p)
         return 0;
     // VISE keeps the row's focus after the game closed its pause menu with
@@ -13048,7 +16097,6 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
     // The mods installed, the keyboard and VODKA's keys as they are now.
     Env env;
     env.layouts = keyboard_layouts();
-    env.controls = vodka_controls(p->runner);
     env.read = [](const std::wstring& path) { return read_file(path); };
     env.write = [](const std::wstring& path, const std::string& bytes, std::string* error) {
         return write_file(path, bytes, error);
@@ -13077,6 +16125,8 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
         return p->street_rep;
     };
     env.vise_keys = vise_own_keys_in(p->runner, parent(p->self));   // 3.5.2: VISE's own keys (F4 opens its menu too)
+    take_controls(env, p->runner, p->root, *files);
+    const std::string keys_by = env.keys_by;
     Places at;
     at.user_mods = p->root;
     at.homes = settings_homes();
@@ -13100,6 +16150,20 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
     }
     const double started = seconds();
     std::vector<ModRow> mods = find_mods(at, env);
+    // A mod's own line: its settings by themselves. Without any (its file is
+    // gone, say) the list as ever, with that mod highlighted: it says why.
+    int own = -1;
+    for (std::size_t i = 0; line && i < mods.size(); ++i) {
+        if (same_word(leaf(mods[i].folder), p->line.folder))
+            own = static_cast<int>(i);
+    }
+    const bool alone = own >= 0 && has_rows(mods[static_cast<std::size_t>(own)]);
+    if (alone) {
+        std::vector<ModRow> only;
+        only.push_back(std::move(mods[static_cast<std::size_t>(own)]));
+        mods = std::move(only);
+        own = 0;
+    }
     std::string names;
     for (const ModRow& m : mods) {
         int settings = 0;
@@ -13122,12 +16186,26 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
         p->page.mods = std::move(mods);
         p->page.root = p->root;
         p->page.layouts = env.layouts;
-        p->keys = menu_keys(env.controls);
-        p->page.back_key = back_key_name(p->keys);
-        p->page.alt_key = alt_key_name(p->keys, p->page.layouts);
+        p->page.keeps_keys = !env.keys_by.empty();   // (it reads ModPageOpen: tell_open)
+        p->page.mouse_swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+        p->keys = menu_keys(menus_controls(env));
+        name_keys(p->page, p->keys);
         p->env = std::move(env);
+        if (own >= 0)
+            p->page.mod = own;
+        p->page.opened_at = seconds();
+        if (alone) {
+            p->page.alone = true;
+            p->page.title = utf8(upper(from_utf8(p->line.label)));
+            // What it couldn't save as it closed is there again, and tried again in a moment.
+            const auto its = std::stable_partition(p->pending.begin(), p->pending.end(),
+                                                   [](const Pending& k) { return !k.own; });
+            (void)apply_pending(p->page, std::vector<Pending>(its, p->pending.end()), p->env);
+            p->pending.erase(its, p->pending.end());
+            open_window(p->page);
+        }
         // What was changed and not saved when it closed on the Menu button.
-        if (!p->pending.empty()) {
+        if (!p->pending.empty() && !alone) {
             kept = apply_pending(p->page, p->pending, p->env);
             p->pending.clear();
             if (kept > 0)
@@ -13145,20 +16223,9 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
             if (key_down(k.first) && std::find(p->wait_up.begin(), p->wait_up.end(), k.first) == p->wait_up.end())
                 p->wait_up.push_back(k.first);
         }
-        // Buttons held now (A, which picked the row) count once let go.
-        p->pad.prev = pad_buttons(p->pad, seconds());
-        p->pad.held = -1;
-        // What picked the row is what is used now: the pad's A, or a key or
-        // a click (VODKA makes them the game's A).
-        const auto [left, right] = mouse_buttons();
-        if (p->pad.prev & XINPUT_GAMEPAD_A)
-            p->pad_used = true;
-        else if (!p->wait_up.empty() || left || right)
-            p->pad_used = false;
-        p->device_buttons = p->pad.prev;
-        p->page.pad = p->pad_used.load();
         p->open = true;
         p->closing = false;
+        p->page_entry = entry;
     }
     p->consuming = true;
     p->ran = 0;
@@ -13174,14 +16241,39 @@ int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
         p->open = false;
         return 1;
     }
-    write_log(VISE_LOG_INFO, "page opened: " + std::to_string(count) + " mod(s) found in " + took +
+    write_log(VISE_LOG_INFO, (alone ? "page opened from \"" + p->line.label + "\", " + p->line.mod + "'s own: found in "
+                                    : "page opened: " + std::to_string(count) + " mod(s) found in ") + took +
                                  (names.empty() ? std::string{} : " (" + names + ")") +
+                                 (keys_by.empty() ? std::string{} : "; the menus' keys are " + keys_by + "'s") +
                                  (kept ? "; the changes of " + std::to_string(kept) + " not saved before are back"
                                        : std::string{}));
     return 1;
 }
 
-// A/Enter on Save & Quit: the question, or why the game can't save now
+int32_t VISE_CALL on_select(void* user, vise_handle_t entry)
+{
+    return open_from(static_cast<Plugin*>(user), entry, false);
+}
+
+int32_t VISE_CALL on_line_select(void* user, vise_handle_t entry)
+{
+    return open_from(static_cast<Plugin*>(user), entry, true);
+}
+
+// This run's start, on the script tick's first run: the autosave there is
+// now is the one from before the run, kept for Quit without saving.
+void run_started(Plugin& p)
+{
+    RunStart start = look_at_start(saves_folders(), process_started());
+    write_log(start.why.empty() ? VISE_LOG_INFO : VISE_LOG_WARN,
+              !start.why.empty() ? "this run's autosaves stay on Quit without saving: " + start.why
+              : !start.autosave.version ? std::string("no autosave from before this run (the story starts)")
+              : "a copy of the autosave from before this run is kept: " + save_words(start.autosave, unix_now()));
+    std::lock_guard<std::mutex> lock(p.quit_mutex);
+    p.run_start = std::move(start);
+}
+
+// A/Enter on Quit: the question, or why the game can't save now
 // (from the script tick's last reading, just before the pause menu opened).
 int32_t VISE_CALL on_quit_select(void* user, vise_handle_t entry)
 {
@@ -13195,24 +16287,33 @@ int32_t VISE_CALL on_quit_select(void* user, vise_handle_t entry)
     const double now = seconds();
     QuitPopup was;
     SaveCheck check;
+    RunStart start;
     {
         std::lock_guard<std::mutex> lock(p->quit_mutex);
         was = p->quit;
         check = p->check;
+        start = p->run_start;
     }
-    if (was.stage != kQuitOff && was.stage != kQuitFailed) {
-        write_log(VISE_LOG_INFO, std::string("Save & Quit picked while ") + stage_name(was.stage) + ": nothing more");
+    // (Picked again while the note asks for the pause menu to be closed: the question anew.)
+    if (was.stage != kQuitOff && was.stage != kQuitFailed && !(was.stage == kQuitResuming && was.by_hand && !was.page)) {
+        write_log(VISE_LOG_INFO, std::string("Quit picked while ") + stage_name(was.stage) + ": nothing more");
         return 1;
     }
+    const RunNow run = look_now(start, process_started());
     const std::optional<Refusal> refusal = save_refusal(check);
-    bool tried = false;
-    p->quit_closed = false;   // a close told to the game before (Quit anyway that didn't close) is over
+    Env keys;   // VODKA's keys, or those of a mod in its place (3.9.0)
+    keys.layouts = keyboard_layouts();
+    keys.list = [](const std::wstring& folder) { return list_folder(folder); };
+    keys.read = [](const std::wstring& path) { return read_file(path); };
+    take_controls(keys, p->runner, p->root, loaded_files());
+    bool tried = false, ignore = false;
+    p->quit_closed = false;   // a close told to the game before (without saving, and it didn't close) is over
     {
         std::lock_guard<std::mutex> lock(p->mutex);
         if (p->open || p->closing)
             return 1;   // Manage Mods' page has the pause menu's commands
-        p->quit_controls = vodka_controls(p->runner);
-        p->quit_layouts = keyboard_layouts();
+        p->quit_controls = menus_controls(keys);
+        p->quit_layouts = keys.layouts;
         p->keys = menu_keys(p->quit_controls);
         p->events.clear();
         p->wait_up.clear();
@@ -13220,16 +16321,8 @@ int32_t VISE_CALL on_quit_select(void* user, vise_handle_t entry)
             if (key_down(k.first) && std::find(p->wait_up.begin(), p->wait_up.end(), k.first) == p->wait_up.end())
                 p->wait_up.push_back(k.first);
         }
-        p->pad.prev = pad_buttons(p->pad, now);   // A, which picked the row, counts once let go
-        p->pad.held = -1;
         p->mouse_seen = false;
         std::tie(p->mouse_left, p->mouse_right) = mouse_buttons();
-        // What picked the row is what is used now (3.3.0).
-        if (p->pad.prev & XINPUT_GAMEPAD_A)
-            p->pad_used = true;
-        else if (!p->wait_up.empty() || p->mouse_left || p->mouse_right)
-            p->pad_used = false;
-        p->device_buttons = p->pad.prev;
         p->quit_layout = QuitLayout{};
         p->quit_let_go_at = 0.0;
         const uint32_t menu = vodka_menu_key(p->quit_controls);
@@ -13238,35 +16331,37 @@ int32_t VISE_CALL on_quit_select(void* user, vise_handle_t entry)
         q = QuitPopup{};
         q.stage = refusal ? kQuitRefused : kQuitAsk;
         q.refusal = refusal ? *refusal : Refusal{};
-        q.back_key = back_key_name(p->keys) == "Esc" ? "Esc" : "Backspace";
+        q.back_key = quit_back_name(p->keys, p->quit_layouts, !keys.keys_by.empty());
         q.menu_key = menu ? key_cap(menu, p->quit_layouts) : std::string{};
-        q.pad = p->pad_used.load();
         q.since = now;
         q.page = true;
         q.tried = p->quit_tried;
         q.tried_why = p->quit_tried_why;
+        say_saves(q, run, unix_now());
         tried = q.tried;
+        ignore = q.ignore;
     }
     p->quit_consuming = true;
     const vise_status_t status = p->host->set_pause_page_active(p->host->ctx, entry, 1);
     if (status != VISE_OK) {
-        write_log(VISE_LOG_WARN, std::string("Save & Quit: the popup could not take the pause menu's buttons (") +
+        write_log(VISE_LOG_WARN, std::string("Quit: the popup could not take the pause menu's buttons (") +
                                      status_name(status) + "); it stays closed");
         p->quit_consuming = false;
         std::lock_guard<std::mutex> lock(p->quit_mutex);
         p->quit = QuitPopup{};
         return 1;
     }
-    write_log(VISE_LOG_INFO, std::string("Save & Quit picked: ") + check_words(check) +
+    write_log(VISE_LOG_INFO, std::string("Quit picked: ") + check_words(check) +
                                  (refusal ? "; the game can't save now: " + refusal->why : std::string("; asks first")) +
-                                 (refusal ? "; Ok or Quit anyway"
-                                  : tried ? "; Quit anyway offered too (a try didn't save)"
-                                          : ""));
+                                 (refusal ? (ignore ? "; Ok, Quit anyway or Quit without saving" : "; Ok or Quit anyway")
+                                  : tried ? " (the last try didn't save)"
+                                          : "") +
+                                 "; " + saves_said(run, unix_now()));
     return 1;
 }
 
 // The pause menu's commands while the popup is up: all its own. The Menu key
-// isn't one of them: the game takes it past VISE's router (run sq4: none came
+// isn't one of them: the game takes it past VISE's router (in the game none came
 // after Save & Quit pressed it, and the pause menu closed 0.5 s on).
 int32_t VISE_CALL on_quit_command(void* user, vise_handle_t, const vise_pause_command_v1*)
 {
@@ -13274,18 +16369,49 @@ int32_t VISE_CALL on_quit_command(void* user, vise_handle_t, const vise_pause_co
     return p && p->quit_consuming.load() ? 1 : 0;
 }
 
-// Puts Save & Quit in the pause menu, right below Manage Mods: VISE_OK, or why not.
+// Gives VISE a row for the pause menu itself (3.7.1). VISE 0.9.8 lists a
+// plugin's row on its VISE Plugins page unless the row has this flag. Before
+// 0.9.8 every row is in the pause menu itself, and VISE refuses one with any
+// flag (VISE_ERR_INVALID_ARG, nothing added): the row is given again without.
+constexpr uint32_t kPauseMenuItself = 1u;   // VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL in 0.9.8's vise.h
+vise_status_t give_row(Plugin& p, vise_pause_entry_desc_v1& desc, vise_handle_t& entry)
+{
+    desc.flags = kPauseMenuItself;
+    vise_status_t status = p.host->register_pause_entry(p.host->ctx, &desc, &entry);
+    if (status == VISE_ERR_INVALID_ARG) {
+        desc.flags = 0;
+        status = p.host->register_pause_entry(p.host->ctx, &desc, &entry);
+    }
+    return status;
+}
+
+// Puts Quit in the pause menu, right below Manage Mods: VISE_OK, or why not.
 vise_status_t add_quit_row(Plugin& p)
 {
     vise_pause_entry_desc_v1 desc{};
     desc.size = sizeof desc;
-    desc.flags = 0;
     desc.label = {kQuitLabel, sizeof kQuitLabel - 1};
     desc.on_select = &on_quit_select;
     desc.on_command = &on_quit_command;
     desc.user = &p;
+    // Where the rows keep their icons (frag M): the game's own for it, from VISE
+    // 0.9.7 on; before, that of Settings.
+    desc.icon_kind = VISE_PAUSE_ICON_STOCK;
+    desc.icon_index = 6u;
     vise_handle_t entry{};
-    const vise_status_t status = p.host->register_pause_entry(p.host->ctx, &desc, &entry);
+    vise_status_t status = give_row(p, desc, entry);
+    if (status == VISE_ERR_INVALID_ARG) {
+        desc.icon_kind = VISE_PAUSE_ICON_DEFAULT;
+        desc.icon_index = 0u;
+        status = give_row(p, desc, entry);
+    }
+    // Another plugin has a row of that name already: the name from before 3.7.0.
+    p.quit_label = kQuitLabel;
+    if (status == VISE_ERR_ALREADY_REGISTERED) {
+        p.quit_label = kQuitLabelBefore;
+        desc.label = {kQuitLabelBefore, sizeof kQuitLabelBefore - 1};
+        status = give_row(p, desc, entry);
+    }
     if (status == VISE_OK) {
         p.quit_entry = entry;
         p.have_quit_entry = true;
@@ -13311,7 +16437,7 @@ void quit_fail(Plugin& p, const Refusal& r, const std::string& log)
         std::lock_guard<std::mutex> lock(p.quit_mutex);
         p.quit.stage = kQuitFailed;
         p.quit.refusal = r;
-        p.quit_tried = true;   // the next pick offers Quit anyway beside Save & Quit
+        p.quit_tried = true;   // the next pick says so
         p.quit_tried_why = r.why;
         p.quit.since = seconds();
         p.quit.until = p.quit.since + kQuitNoteTime;
@@ -13319,7 +16445,7 @@ void quit_fail(Plugin& p, const Refusal& r, const std::string& log)
     write_log(VISE_LOG_WARN, "Save & Quit: not saved, the game goes on: " + log);
 }
 
-// The script tick, after the frame count (Save & Quit's part): while nothing
+// The script tick, after the frame count (Quit's part): while nothing
 // is up, whether the game could save now; with the popup up, whether the game
 // went on behind it; once Save & Quit was pressed, the save, and the game's
 // close once the save is on disk.
@@ -13363,7 +16489,7 @@ void quit_tick(Plugin& p, uint32_t frame, double dt)
                     words = p.check_said;
                 }
                 const std::string place = player_place(p);
-                write_log(VISE_LOG_INFO, "Save & Quit reads: " + words + (place.empty() ? "" : " (" + place + ")"));
+                write_log(VISE_LOG_INFO, "Quit reads: " + words + (place.empty() ? "" : " (" + place + ")"));
             }
         }
         return;
@@ -13382,6 +16508,8 @@ void quit_tick(Plugin& p, uint32_t frame, double dt)
         double waited = 0.0;
         {
             std::lock_guard<std::mutex> lock(p.quit_mutex);
+            if (p.quit.stage != kQuitResuming)
+                return;   // dropped a moment ago (3.9.0)
             p.quit.menu_gone = true;
             waited = now - p.quit.since;
         }
@@ -13630,29 +16758,295 @@ void race_tile(Plugin& p)
     }
 }
 
-vise_status_t add_row(Plugin& p);
+void add_rows(Plugin& p);
+// ---------------------------------------- no icons beside the rows (3.10.0) ----
+// The start menu's rows are words only, and the pause menu's are to look like
+// them: the icons beside its rows go, those of the game's own rows too, and the
+// words stand where the icons were.
+//
+// How: as the pause menu is built, VISE puts its rows in and then lets the game
+// go on, which first calls the function at kRowsDone, with the menu's widgets,
+// before anything is drawn. There each row's box with the icon, and the dot that
+// can be on it (Store has one when it has something new), is moved far off the
+// screen, and the words that much to the left. Only margins change: nothing is
+// taken out, every part keeps its size, and the list stays as it was for the
+// game and for VISE. That is on the game's own UI thread, once each time the
+// menu is built (and for other screens, which have no such list: nothing
+// happens there).
+//
+// Anything not as expected (another build of the game, a VISE without hooks):
+// all rows keep their icons, and the log says why.
+constexpr uint64_t kRowsDone = 0x57E5CF0, kIsPanel = 0x593240;
+constexpr uint8_t kRowsDoneCode[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78, 0x4D, 0x85,
+                                     0xC0, 0x4C, 0x8D, 0x74, 0x24, 0x27, 0x48, 0x8D, 0x5C, 0x24, 0x40,
+                                     0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x41, 0x0F, 0x95, 0x06};
+constexpr uint8_t kIsPanelCode[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x7C,
+                                    0x24, 0x24, 0x48, 0x89, 0xCE, 0x48, 0x89, 0xF9};
+// The widgets' classes (each one's table of functions) and what is where in them.
+constexpr uint64_t kPanelClass = 0x6310470, kGridClass = 0x63100A0, kWordsClass = 0x61A2C90, kWordsClass2 = 0x61A38E0;
+constexpr std::size_t kMargins = 0x30;                         // four numbers: left, top, right, bottom
+constexpr std::size_t kFromStyle = 0x6C;                       // a mark for each of them (bit 0: left): it comes from the element's style
+constexpr std::size_t kDirection = 0x68, kParent = 0x70;       // 1: left to right, 2: right to left, 0: as its parent
+constexpr std::size_t kPart = 0x134;                           // which part of its row (or page) it is
+constexpr std::size_t kChildren = 0x16C, kChildList = 0x170;   // of a panel: how many, and the list of them
+constexpr std::size_t kWordsNumber = 0x198;                    // of words: the number they are kept under
+constexpr uint32_t kSettingsWords = 0x2226FB22u;               // the words of the game's Settings row
+constexpr uint32_t kIconBox = 0x36D4C0D8u, kBadge = 0x6D304680u, kDot = 0x8CC7FD61u, kRowWords = 0x20FF0BC7u;
+// The menus are laid out 2160 high, whatever the screen has.
+constexpr float kIconStep = 80.0f;   // from an icon's left edge to its row's words
+constexpr float kAway = 20000.0f;    // off the screen
 
+constexpr int kStockRows = 6, kMostRows = 16;
+
+// What is moved in a row.
+struct RowParts {
+    uint8_t* words = nullptr;
+    uint8_t* off[3] = {};   // the icon's box, and what can be on it
+    int offs = 0;
+};
+
+uint8_t* g_game = nullptr;               // the game's image
+void* volatile g_rows_done = nullptr;    // the way on to the game's function: VISE sets it before the hook goes in
+std::atomic<bool> g_icons_stay{false};   // something wasn't as expected
+std::atomic<bool> g_icons_told{false};
+
+template <typename T>
+T value_at(const uint8_t* p, std::size_t offset)
+{
+    T v;
+    std::memcpy(&v, p + offset, sizeof v);
+    return v;
+}
+
+struct RowWalk {
+    int widgets = 0;
+    bool list = false;    // the pause menu's list was there
+    int rows = 0;         // its rows ...
+    int without = 0;      // ... and those without an icon now
+    bool strange = false; // a row isn't built as expected: none was touched
+};
+
+bool is_class(const uint8_t* widget, uint64_t table)
+{
+    return widget && value_at<uint8_t*>(widget, 0) == g_game + table;
+}
+
+// A widget's children; none for one that can't have any (the game's own test says so).
+uint8_t* const* children_of(uint8_t* widget, uint32_t& count)
+{
+    using IsPanel = void*(VISE_CALL*)(void*);
+    count = 0;
+    if (!widget || !reinterpret_cast<IsPanel>(g_game + kIsPanel)(widget))
+        return nullptr;
+    const uint32_t n = value_at<uint32_t>(widget, kChildren);
+    const auto list = value_at<uint8_t* const*>(widget, kChildList);
+    if (!list || n > 512)
+        return nullptr;
+    count = n;
+    return list;
+}
+
+bool are_words(const uint8_t* widget)
+{
+    return is_class(widget, kWordsClass) || is_class(widget, kWordsClass2);
+}
+
+// Whether the game's words with that number are in a row.
+bool has_words(uint8_t* widget, uint32_t number, int depth)
+{
+    if (!widget || depth > 8)
+        return false;
+    if (are_words(widget))
+        return value_at<uint32_t>(widget, kWordsNumber) == number;
+    uint32_t n = 0;
+    uint8_t* const* children = children_of(widget, n);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (has_words(children[i], number, depth + 1))
+            return true;
+    }
+    return false;
+}
+
+// Whether what is in it goes from left to right.
+bool left_to_right(const uint8_t* widget)
+{
+    for (int i = 0; widget && i < 64; ++i) {
+        if (const uint32_t way = value_at<uint32_t>(widget, kDirection))
+            return way == 1;
+        widget = value_at<const uint8_t*>(widget, kParent);
+    }
+    return true;
+}
+
+// A row's words and the box with its icon: side by side in a grid of its own.
+bool parts_of_row(uint8_t* row, RowParts& parts)
+{
+    uint32_t n = 0;
+    uint8_t* const* children = children_of(row, n);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!is_class(children[i], kGridClass))
+            continue;
+        uint32_t inside = 0;
+        uint8_t* const* in = children_of(children[i], inside);
+        bool icon = false;
+        for (uint32_t k = 0; k < inside; ++k) {
+            if (!in[k])
+                continue;
+            const uint32_t part = value_at<uint32_t>(in[k], kPart);
+            if (part == kRowWords && are_words(in[k]) && !parts.words) {
+                parts.words = in[k];
+            } else if ((part == kIconBox || part == kBadge || part == kDot) && parts.offs < 3) {
+                parts.off[parts.offs++] = in[k];
+                icon = icon || (part == kIconBox && is_class(in[k], kPanelClass));
+            }
+        }
+        const float at = parts.words ? value_at<float>(parts.words, kMargins) : 1e9f;
+        return icon && std::abs(at) < 1000.0f && left_to_right(children[i]);
+    }
+    return false;
+}
+
+// The number is the element's own from then on, as the game has it: a style it puts on again (another text size, say)
+// brings back only those that come from one.
+void move_margin(uint8_t* widget, std::size_t which, float by)
+{
+    const float now = value_at<float>(widget, kMargins + 4 * which) + by;
+    std::memcpy(widget + kMargins + 4 * which, &now, sizeof now);
+    const auto marks = static_cast<uint16_t>(value_at<uint16_t>(widget, kFromStyle) & ~(1u << which));
+    std::memcpy(widget + kFromStyle, &marks, sizeof marks);
+}
+
+// The pause menu's list has the game's own six rows, Settings the last of them, then those VISE added.
+void look_for_rows(RowWalk& walk, uint8_t* widget, int depth)
+{
+    if (!widget || walk.list || depth > 32 || ++walk.widgets > 4096)
+        return;
+    uint32_t n = 0;
+    uint8_t* const* children = children_of(widget, n);
+    uint8_t* row[kMostRows] = {};
+    int rows = 0;
+    for (uint32_t i = 0; i < n && rows < kMostRows; ++i) {
+        if (is_class(children[i], kPanelClass))
+            row[rows++] = children[i];
+    }
+    if (rows > kStockRows && has_words(row[kStockRows - 1], kSettingsWords, 0)) {
+        walk.list = true;
+        walk.rows = rows;
+        RowParts parts[kMostRows];
+        for (int i = 0; i < rows; ++i)
+            walk.strange = !parts_of_row(row[i], parts[i]) || walk.strange;
+        for (int i = 0; i < rows && !walk.strange; ++i) {
+            ++walk.without;
+            if (value_at<float>(parts[i].off[0], kMargins) < -kAway / 2)
+                continue;   // (it is already: the same list once more)
+            for (int k = 0; k < parts[i].offs; ++k) {
+                move_margin(parts[i].off[k], 0, -kAway);
+                move_margin(parts[i].off[k], 2, kAway);
+            }
+            move_margin(parts[i].words, 0, -kIconStep);
+        }
+        return;
+    }
+    for (uint32_t i = 0; i < n; ++i)
+        look_for_rows(walk, children[i], depth + 1);
+}
+
+// False: something in the menu isn't where it was expected.
+bool look_guarded(RowWalk& walk, void* menu)
+{
+    __try {
+        look_for_rows(walk, static_cast<uint8_t*>(menu), 0);
+        return !walk.strange;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// In front of the game's function at kRowsDone, on its UI thread.
+void* VISE_CALL on_rows_done(void* screen, void* menu, void* more)
+{
+    if (!g_icons_stay.load(std::memory_order_relaxed)) {
+        RowWalk walk;
+        if (!look_guarded(walk, menu)) {
+            g_icons_stay = true;
+            write_log(VISE_LOG_WARN, "the pause menu isn't built as expected: its rows keep their icons until the game restarts");
+        } else if (walk.list && !g_icons_told.exchange(true)) {
+            write_log(VISE_LOG_INFO, "the pause menu's " + std::to_string(walk.rows) + " rows: " + std::to_string(walk.without) +
+                                         " without an icon now, as in the start menu");
+        }
+    }
+    using RowsDone = void*(VISE_CALL*)(void*, void*, void*);
+    return reinterpret_cast<RowsDone>(g_rows_done)(screen, menu, more);
+}
+
+bool same_code(const uint8_t* at, const uint8_t* code, std::size_t size)
+{
+    __try {
+        return std::memcmp(at, code, size) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Steps in at kRowsDone, once this plugin's rows are given to VISE. False: not just now, try again.
+bool rows_without_icons(Plugin& p)
+{
+    const vise_host_api_v1* host = p.host;
+    const auto kept = [](const std::string& why) {
+        write_log(VISE_LOG_INFO, "the pause menu's rows keep their icons: " + why);
+        return true;
+    };
+    static constexpr char capability[] = "hooks";
+    int32_t hooks = 0;
+    if (host->size < offsetof(vise_host_api_v1, register_hook) + sizeof(void*) || !host->register_hook ||
+        !host->target_image ||
+        host->query_capability(host->ctx, {capability, sizeof capability - 1}, &hooks) != VISE_OK || !hooks)
+        return kept("this VISE has no hooks for plugins");
+    vise_target_image_info_v1 image{};
+    image.size = sizeof image;
+    if (host->target_image(host->ctx, &image) != VISE_OK || !image.base_address ||
+        image.image_size < std::max({kRowsDone, kIsPanel, kPanelClass, kGridClass, kWordsClass2}) + 0x100)
+        return kept("VISE doesn't say where the game is");
+    uint8_t* const game = reinterpret_cast<uint8_t*>(static_cast<std::uintptr_t>(image.base_address));
+    if (!same_code(game + kIsPanel, kIsPanelCode, sizeof kIsPanelCode))
+        return kept("another build of the game, or another mod in the way");
+    if (!p.have_entry && !p.have_line)
+        return true;
+    g_game = game;
+    g_icons_stay = false;
+    g_icons_told = false;
+    vise_hook_desc_v1 desc{};
+    desc.size = sizeof desc;
+    desc.target_rva = kRowsDone;
+    desc.detour = reinterpret_cast<void*>(&on_rows_done);
+    desc.original = const_cast<void**>(&g_rows_done);
+    desc.expected = kRowsDoneCode;
+    desc.expected_len = sizeof kRowsDoneCode;
+    vise_handle_t hook{};
+    const vise_status_t status = host->register_hook(host->ctx, &desc, &hook);
+    if (status == VISE_ERR_UNAVAILABLE)
+        return false;
+    if (status != VISE_OK)
+        return kept(std::string("VISE refused the hook (") + status_name(status) + ")");
+    return true;
+}
 void VISE_CALL on_tick(void* user, double dt)
 {
     auto* p = static_cast<Plugin*>(user);
     if (!p)
         return;
-    // The row, once the game has loaded (the top of this file says why).
+    // The rows, once the game has loaded (the top of this file says why).
     if (p->row_pending.exchange(false)) {
-        const vise_status_t status = add_row(*p);
-        if (status == VISE_OK)
-            write_log(VISE_LOG_INFO, std::string("\"") + kRowLabel + "\" is in the pause menu now");
-        else
-            write_log(VISE_LOG_WARN, std::string("VISE refused the pause menu row (") + status_name(status) +
-                                         "); Manage Mods is not in the pause menu");
-        // Save & Quit, right below it (3.2.0).
-        const vise_status_t quit = add_quit_row(*p);
-        if (quit == VISE_OK)
-            write_log(VISE_LOG_INFO, std::string("\"") + kQuitLabel + "\" is in the pause menu now, below \"" +
-                                         kRowLabel + "\"");
-        else
-            write_log(VISE_LOG_WARN, std::string("VISE refused the Save & Quit row (") + status_name(quit) +
-                                         "); Save & Quit is not in the pause menu");
+        add_rows(*p);
+        p->icon_tries = 20;
+        run_started(*p);
+    } else if (p->icon_tries > 0) {
+        // Without icons, as the start menu's: a frame later, not all of it in one (VISE may not get the game's threads
+        // out of the way at once, either).
+        if (rows_without_icons(*p))
+            p->icon_tries = 0;
+        else if (--p->icon_tries == 0)
+            write_log(VISE_LOG_INFO, "the pause menu's rows keep their icons: VISE couldn't put its hook in");
     }
     if (g_plugin != p)
         return;   // a tick a moment past shutdown calls no native
@@ -13721,18 +17115,94 @@ vise_status_t add_row(Plugin& p)
 {
     vise_pause_entry_desc_v1 desc{};
     desc.size = sizeof desc;
-    desc.flags = 0;
     desc.label = {kRowLabel, sizeof kRowLabel - 1};
     desc.on_select = &on_select;
     desc.on_command = &on_command;
     desc.user = &p;
     vise_handle_t entry{};
-    const vise_status_t status = p.host->register_pause_entry(p.host->ctx, &desc, &entry);
+    vise_status_t status = give_row(p, desc, entry);
+    // Another plugin has a row of that name already: the name from before 3.10.0.
+    p.row_label = kRowLabel;
+    if (status == VISE_ERR_ALREADY_REGISTERED) {
+        p.row_label = kRowLabelBefore;
+        desc.label = {kRowLabelBefore, sizeof kRowLabelBefore - 1};
+        status = give_row(p, desc, entry);
+    }
     if (status == VISE_OK) {
         p.entry = entry;
         p.have_entry = true;
     }
     return status;
+}
+
+// A mod's own line (3.10.0), when one that runs asks for it (own_line).
+void add_line(Plugin& p)
+{
+    Env env;
+    env.list = [](const std::wstring& folder) { return list_folder(folder); };
+    env.read = [](const std::wstring& path) { return read_file(path); };
+    const std::vector<OwnLine> asked = lines_asked(p.root, env);
+    if (asked.empty())
+        return;
+    const std::vector<std::wstring> files = loaded_files();
+    p.line = own_line(asked, [&](const std::wstring& folder) { return folder_runs(files, p.root, folder); },
+                      [](const std::string& text) { write_log(VISE_LOG_WARN, text); });
+    if (p.line.folder.empty())
+        return;
+    vise_pause_entry_desc_v1 desc{};
+    desc.size = sizeof desc;
+    desc.label = {p.line.label.c_str(), p.line.label.size()};
+    desc.on_select = &on_line_select;
+    desc.on_command = &on_command;
+    desc.user = &p;
+    vise_handle_t entry{};
+    const vise_status_t status = give_row(p, desc, entry);
+    if (status == VISE_OK) {
+        p.line_entry = entry;
+        p.have_line = true;
+        write_log(VISE_LOG_INFO, "\"" + p.line.label + "\" is in the pause menu now, above \"" + kRowLabel +
+                                     "\": it opens the settings of " + p.line.mod);
+    } else {
+        write_log(VISE_LOG_WARN, "VISE refused the pause menu row \"" + p.line.label + "\" of " + p.line.mod + " (" +
+                                     status_name(status) + "): its settings are on Manage Mods' page");
+    }
+}
+
+// This plugin's rows as they stand in the pause menu, top to bottom: a mod's own
+// line, Manage Mods, Quit (3.2.0). VISE has room for four rows of all plugins:
+// where the last two don't both get one for that, the mod's line goes again.
+void add_rows(Plugin& p)
+{
+    add_line(p);
+    vise_status_t status = add_row(p), quit = add_quit_row(p);
+    if (p.have_line && (status == VISE_ERR_OUT_OF_MEMORY || quit == VISE_ERR_OUT_OF_MEMORY)) {
+        (void)p.host->unregister_pause_entry(p.host->ctx, p.line_entry);
+        p.have_line = false;
+        write_log(VISE_LOG_WARN, "no room for all rows in the pause menu: \"" + p.line.label +
+                                     "\" is out again, the settings of " + p.line.mod + " are on Manage Mods' page");
+        if (status != VISE_OK) {
+            if (quit == VISE_OK) {   // (it stands below Manage Mods: after it)
+                (void)p.host->unregister_pause_entry(p.host->ctx, p.quit_entry);
+                p.have_quit_entry = false;
+            }
+            status = add_row(p);
+        }
+        quit = add_quit_row(p);
+    }
+    const auto taken = [](const std::string& label, const char* own) {
+        return label == own ? std::string{} : std::string(" (another plugin has a row \"") + own + "\")";
+    };
+    if (status == VISE_OK)
+        write_log(VISE_LOG_INFO, "\"" + p.row_label + "\" is in the pause menu now" + taken(p.row_label, kRowLabel));
+    else
+        write_log(VISE_LOG_WARN, std::string("VISE refused the pause menu row (") + status_name(status) +
+                                     "); Manage Mods is not in the pause menu");
+    if (quit == VISE_OK)
+        write_log(VISE_LOG_INFO, "\"" + p.quit_label + "\" is in the pause menu now, below \"" + p.row_label + "\"" +
+                                     taken(p.quit_label, kQuitLabel));
+    else
+        write_log(VISE_LOG_WARN, std::string("VISE refused the Quit row (") + status_name(quit) +
+                                     "); Quit is not in the pause menu");
 }
 
 } // namespace
@@ -13768,6 +17238,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                        reinterpret_cast<LPCWSTR>(&on_hud), &self);
 
     const std::string prefix = std::string("v") + kVersion + ": ";
+    // The last Quit without saving's leftovers, before the game reads its saves (3.7.0).
+    bool unfinished = false;
+    if (const std::string finished = finish_quit(saves_folders(), unfinished); !finished.empty())
+        write_log(unfinished ? VISE_LOG_WARN : VISE_LOG_INFO, prefix + finished);
     // Street Scene's race script gets its settings from here (2.1.0), with
     // the row or without it (events: VISE ABI 1.3).
     if (host->size >= offsetof(vise_host_api_v1, emit_event) + sizeof(void*) && host->subscribe_event &&
@@ -13849,8 +17323,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                                                    : "VODKA's bindings.ini has " + std::to_string(controls.size()) +
                                                          " keys") +
                                  (p->have_bridge ? "" : "; no canvas for the backdrop (a plain one is drawn)") +
-                                 (p->have_tick ? "" : "; no script tick (the page can't see the game go on, and Save & Quit "
-                                                       "isn't added: it saves on the tick)"));
+                                 (p->have_tick ? "" : "; no script tick (the page can't see the game go on, and Quit isn't "
+                                                       "added: it saves on the tick)"));
     return VISE_OK;
 }
 
@@ -13869,7 +17343,13 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
             UnhookWindowsHookEx(g_wheel_hook);
             g_wheel_hook = nullptr;
         }
+        if (p->told_window && IsWindow(p->told_window))
+            RemovePropW(p->told_window, kPageOpen);
+        p->told_window = nullptr;
+        p->over = true;
     }
+    if (p->have_line)
+        (void)host->unregister_pause_entry(host->ctx, p->line_entry);
     if (p->have_entry)
         (void)host->unregister_pause_entry(host->ctx, p->entry);
     if (p->have_quit_entry)
@@ -13895,8 +17375,8 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     g_plugin = nullptr;
     // A callback may still be running on its thread: the plugin's memory
     // stays (the module is pinned as well).
-    if (!p->have_key && !p->have_hud && !p->have_entry && !p->have_quit_entry && !p->have_tick && !p->have_hello &&
-        !p->have_rep)
+    if (!p->have_key && !p->have_hud && !p->have_entry && !p->have_line && !p->have_quit_entry && !p->have_tick &&
+        !p->have_hello && !p->have_rep)
         delete p;
 }
 
@@ -13981,7 +17461,6 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     const std::wstring runner = p && !p->runner.empty() ? p->runner : self.empty() ? std::wstring{} : parent(parent(self));
     Env env;
     env.layouts = keyboard_layouts();
-    env.controls = vodka_controls(runner);
     env.read = [](const std::wstring& path) { return read_file(path); };
     env.write = [](const std::wstring& path, const std::string& bytes, std::string* error) {
         return write_file(path, bytes, error);
@@ -14010,6 +17489,7 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     env.emit = [](const std::string&, const std::string&) {};
     env.street_rep = [] { return std::pair<std::string, std::string>{}; };
     env.vise_keys = vise_own_keys_in(runner, parent(self));   // 3.5.2: VISE's own keys (F4 opens its menu too)
+    take_controls(env, runner, root, *files);
     Places at;
     at.user_mods = root;
     at.homes = settings_homes();
@@ -14043,9 +17523,13 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     std::snprintf(took, sizeof took, "%.0f ms", (seconds() - started) * 1000.0);
     const std::size_t count = mods.size();
     auto s = std::make_unique<StartMenuPage>();
+    const std::string keys_by = env.keys_by;
     start_page_open(*s, std::move(mods), root, std::move(env), (flags & 1) != 0, (flags & 2) == 0);
+    s->page.mouse_swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+    s->page.opened_at = seconds();   // (a double click on the menu's row is one: 3.10.0)
     write_log(VISE_LOG_INFO, "page opened from the start menu: " + std::to_string(count) + " mod(s) found in " + took +
                                  (names.empty() ? std::string{} : " (" + names + ")") +
+                                 (keys_by.empty() ? std::string{} : "; the menus' keys are " + keys_by + "'s") +
                                  ((flags & 2) != 0 ? std::string(", no key hints") : std::string{}));
     g_start_pages.push_back(s.get());
     return s.release();
@@ -14057,6 +17541,14 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
 extern "C" __declspec(dllexport) int32_t ManageModsStartApi()
 {
     return 1;
+}
+
+// How many mouse buttons ManageModsStartInput takes (3.9.0): the wheel's and
+// the two at the side too, for a mod that takes any key. Builds before 3.9.0
+// don't have this, and take every button but the left one for the right one.
+extern "C" __declspec(dllexport) int32_t ManageModsStartButtons()
+{
+    return 5;
 }
 
 // Opens the page. flags: 1 = draw the game's Settings look over its own
@@ -14075,7 +17567,7 @@ extern "C" __declspec(dllexport) void* ManageModsStartOpen(int32_t flags, void* 
     }
 }
 
-// An input from Start Menu's window (a StartInput: keys, the mouse, the pad).
+// An input from Start Menu's window (a StartInput: keys, the mouse).
 // Not 0: the picture changed (draw it again).
 extern "C" __declspec(dllexport) int32_t ManageModsStartInput(void* page, int32_t kind, int32_t a, int32_t b, int32_t c)
 {
@@ -14648,10 +18140,10 @@ void print_real(const std::wstring& runner, const std::wstring& pictures, const 
     at.vise_log = log;
     const auto mods = find_mods(at, env);
     for (const ModRow& m : mods) {
-        std::printf("\n== %s %s | %s | %s | %s | %s | file %s | takes %d | why %s\n", m.name.c_str(),
+        std::printf("\n== %s %s | %s | %s | %s | %s | file %s | why %s\n", m.name.c_str(),
                     m.version.empty() ? "(no version)" : m.version.c_str(), m.on ? "on" : "off", kind_words(m.kind),
                     m.state.c_str(), m.link.empty() ? "(no page)" : m.link.c_str(), utf8(m.file).c_str(),
-                    static_cast<int>(m.takes), m.why.c_str());
+                    m.why.c_str());
         for (const ModFile& f : m.files)
             std::printf("   %s %s\n", f.on ? "in place" : "parked  ", utf8(f.on ? f.on_path : f.off_path).c_str());
         if (!m.needs.empty())
@@ -14675,8 +18167,13 @@ void print_real(const std::wstring& runner, const std::wstring& pictures, const 
                               r.style.combos, r.style.chars, r.style.f_max, utf8(r.style.numpad).c_str());
                 extra = style;
             }
-            std::printf("   %-8s %-24s = %-18s %s\n            %s\n", kind_name(r.kind), r.label.c_str(),
-                        shown(r, env.layouts).c_str(), extra.c_str(), r.about.c_str());
+            const char* counts = r.kind != Row::kKey && r.kind != Row::kChoice && r.kind != Row::kNumber ? ""
+                                 : r.takes == Takes::kAtOnce   ? " (counts at once)"
+                                 : r.takes == Takes::kAtStart  ? " (counts at the next start)"
+                                 : r.takes == Takes::kOnResume ? " (counts when the game goes on)"
+                                                               : " (not known when it counts)";
+            std::printf("   %-8s %-24s = %-18s %s%s\n            %s\n", kind_name(r.kind), r.label.c_str(),
+                        shown(r, env.layouts).c_str(), extra.c_str(), counts, r.about.c_str());
         }
     }
     if (pictures.empty())
@@ -14718,6 +18215,45 @@ void print_real(const std::wstring& runner, const std::wstring& pictures, const 
     picture(turned, L"real_turned_off");
     leave(turned);
     picture(turned, L"real_leave");
+    // 3.10.0: the page of the mod that asks for a line of its own, tab by tab, a
+    // key being picked and one that was, and the mouse on a tab.
+    {
+        const auto runs = [&mods](const std::wstring& folder) {
+            return std::any_of(mods.begin(), mods.end(),
+                               [&](const ModRow& m) { return m.running && same_word(leaf(m.folder), folder); });
+        };
+        const OwnLine line = own_line(lines_asked(at.user_mods, env), runs, [](const std::string& s) { std::printf("%s\n", s.c_str()); });
+        std::printf("a line of its own: %s\n",
+                    line.folder.empty() ? "none" : (line.mod + ", '" + line.label + "'").c_str());
+        Page own;
+        for (const ModRow& m : mods) {
+            if (!line.folder.empty() && same_word(leaf(m.folder), line.folder))
+                own.mods = {m};
+        }
+        if (!own.mods.empty() && has_rows(own.mods[0])) {
+            const ModControls theirs = mod_controls(at.user_mods, env, runs);
+            own.layouts = env.layouts;
+            own.root = at.user_mods;
+            own.keeps_keys = !theirs.mod.empty();
+            own.alone = true;
+            own.title = utf8(upper(from_utf8(line.label)));
+            name_keys(own, menu_keys(theirs.mod.empty() ? env.controls : theirs.controls));
+            open_window(own);
+            const auto parts = parts_of(own.mods[0]);
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                show_part(own, parts[i]);
+                picture(own, (L"own_" + std::to_wstring(i + 1)).c_str());
+            }
+            show_part(own, parts[0]);
+            Env work = env;
+            page_act(own, kDown, work, 100.0);
+            page_act(own, kAccept, work, 100.0);
+            picture(own, L"own_press");
+            page_key(own, 'G', 0, work);
+            own.part_hover = 1;
+            picture(own, L"own_picked");
+        }
+    }
     // 3.4.0: the same pages as the start menu shows them, over its sunset.
     const auto start_picture = [&](const Page& pg, int w, int h, const wchar_t* name) {
         StartMenuPage s;
@@ -14738,14 +18274,11 @@ void print_real(const std::wstring& runner, const std::wstring& pictures, const 
     restart_lit.button = kLeaveRestart;
     start_picture(restart_lit, 1920, 1080, L"start_real_leave_restart");
     start_picture(window, 2560, 1440, L"start_real_settings_1440p");
-    Page pad_page = window;
-    pad_page.pad = true;
-    start_picture(pad_page, 1920, 1080, L"start_real_settings_pad");
     // 3.5.0: the start menu's look with its dark boxes, over Start Menu's own
     // picture (`menu_back`: its background.jpg, made as Start Menu makes it):
     // the list with Phone Lock Screen highlighted (else the first mod), with
     // the key hints and without them (Open's flag 2); its settings shown; the
-    // question on the way out; the pad's hints; other screen sizes.
+    // question on the way out; other screen sizes.
     if (menu_back.empty())
         return;
     const auto menu_shot = [&](const Page& pg, int w, int h, bool hints, const wchar_t* name) {
@@ -14776,9 +18309,6 @@ void print_real(const std::wstring& runner, const std::wstring& pictures, const 
     menu_shot(lock_settings, 2560, 1440, true, L"start350_boxes_settings_2560x1440");
     menu_shot(lock_settings, 2560, 1440, false, L"start350_nohints_settings_2560x1440");
     menu_shot(turned, 2560, 1440, true, L"start350_boxes_leave_2560x1440");
-    Page lock_pad = lock;
-    lock_pad.pad = true;
-    menu_shot(lock_pad, 2560, 1440, true, L"start350_boxes_pad_2560x1440");
     menu_shot(lock, 1920, 1080, true, L"start350_boxes_1920x1080");
     menu_shot(lock, 3440, 1440, true, L"start350_boxes_3440x1440");
     menu_shot(lock, 1280, 1024, true, L"start350_boxes_1280x1024");
@@ -14938,8 +18468,8 @@ int wmain(int argc, wchar_t** argv)
         check(act_of(VK_SHIFT) == kAccept && act_of(VK_RETURN) == kAccept && act_of('R') == kBack &&
                   act_of(VK_BACK) == kBack && act_of(VK_ESCAPE) == kClose && act_of('X') == kExtra &&
                   act_of(VK_SPACE) == kExtra && act_of('E') == kRight && act_of(VK_UP) == kUp && act_of('J') == -1 &&
-                  act_of(VK_TAB) == -1 && plain_vk(VK_LSHIFT) == VK_SHIFT && plain_vk('J') == 'J',
-              "the page answers the keys VODKA gives the menus' A, B, X, Menu and D-pad");
+                  act_of(VK_TAB) == kPartUp && plain_vk(VK_LSHIFT) == VK_SHIFT && plain_vk('J') == 'J',
+              "the page answers the keys VODKA gives the menus' A, B, X, Menu, LB and D-pad");
         check(back_key_name(keys) == "Backspace", "Esc is VODKA's Menu key: the page names Backspace for Back");
         check(act_of('F') == kAlt && alt_key_name(keys, layouts) == "F" && alt_key_name(menu_keys({}), layouts).empty(),
               "VODKA's Y key (F) opens a mod's GitHub page");
@@ -14988,10 +18518,15 @@ int wmain(int argc, wchar_t** argv)
                   entry(weather, L"key_storm")->block.find(L"F1 to F12") != std::wstring::npos &&
                   entry(weather, L"storm")->section == L"dev" && entry(weather, L"enabled")->section == L"weather",
               "notes: shared by settings that start alike, each key's own part, its section");
-        check(takes_of(weather.comments) == Takes::kAtStart && takes_of(read_ini(kToasts).comments) == Takes::kUnknown,
-              "when a mod takes a change: restart, or not said");
+        check(std::all_of(weather.entries.begin(), weather.entries.end(),
+                          [](const Entry& e) { return e.takes == Takes::kAtStart; }) &&
+                  std::all_of(toasts.entries.begin(), toasts.entries.end(),
+                              [](const Entry& e) { return e.takes == Takes::kUnknown; }),
+              "when a mod takes a change: the file's first notes ask for a restart, or nothing says");
         const IniFile editor = read_ini(kEditor, L"editor.ini");
-        check(takes_of(editor.comments) == Takes::kAtOnce, "read again: at once");
+        check(std::all_of(editor.entries.begin(), editor.entries.end(),
+                          [](const Entry& e) { return e.takes == Takes::kAtOnce; }),
+              "the file's title says it is read again: at once, each setting");
         check(notes_text(editor, L"enabled") == L"0: off. 1: she wears the chosen look" &&
                   notes_text(editor, L"period") == L"" &&
                   notes_text(editor, L"copy_mode") ==
@@ -15111,7 +18646,7 @@ int wmain(int argc, wchar_t** argv)
                   update_check_version("nothing").empty(),
               "a log's update check");
         check(update_check_version("[u] update: up to date (0.3.2; latest release v0.3.2)\n"
-                                   "  94398 update: v0.3.3 downloaded (SHA-256 checked); it loads at the next game start "
+                                   "  12345 update: v0.3.3 downloaded (SHA-256 checked); it loads at the next game start "
                                    "(0.3.2 kept as vi_radio.asi.old until it has run a minute)\n") == "0.3.3" &&
                   update_check_version("update: v0.3.3 downloaded (SHA-256 checked)\n"
                                        "update: up to date (0.3.3; latest release v0.3.3)\n") == "0.3.3" &&
@@ -15393,7 +18928,7 @@ int wmain(int argc, wchar_t** argv)
             rows = find3();
             check(rows.size() == 1 && rows[0].running &&
                       rows[0].why.find("ViceLivingLink.asi: rejected host ABI 1.8 (") == 0 &&
-                      mod_words(rows[0], false).find(" VISE's log: ViceLivingLink.asi: rejected host ABI 1.8 (") !=
+                      mod_words(rows[0]).find(" VISE's log: ViceLivingLink.asi: rejected host ABI 1.8 (") !=
                           std::string::npos,
                   "3.5.3: its helper refused by VISE: its row says so, and why");
             link_loads = true;
@@ -15505,7 +19040,7 @@ int wmain(int argc, wchar_t** argv)
               "a VISE plugin or script turned off: in its .disabled folder (VISE's own there is left out)");
         const ModRow& pw = get("Phone Wallpaper");
         check(pw.rows.size() == 9 + 1 + 4 + 1 && pw.rows[9].kind == Row::kHeading && pw.rows[9].label == "More settings" &&
-                  pw.rows.back().kind == Row::kDefaults && pw.takes == Takes::kAtStart &&
+                  pw.rows.back().kind == Row::kDefaults && row_named(pw, L"camera")->takes == Takes::kAtStart &&
                   is_toggle(*row_named(pw, L"camera")) && row_named(pw, L"max_height")->max == 2048 &&
                   row_named(pw, L"max_height")->step == 10 && pw.disk && !pw.draft,
               "a mod with a modsettings.ini: its keys, then its other settings, then Restore default keys");
@@ -16065,7 +19600,7 @@ int wmain(int argc, wchar_t** argv)
         page_act(page, kLeft, env, now);
         ModRow* living = &page.mods[static_cast<std::size_t>(page.mod)];
         check(living->name == "Living" && !living->want_on && living->on && page.mod == living_at &&
-                  living->group == 0 && page.status == "Living turns off when the game restarts.",
+                  living->group == 0 && page.status == "Living is off: the game isn't running it now.",
               "left: off; it stays where it is while the page is up (in its group as it opened), the highlight on it");
         {
             std::vector<ModRow> next = page.mods;
@@ -16258,9 +19793,2205 @@ int wmain(int argc, wchar_t** argv)
         check(empty2.close, "the empty page closes on Menu");
     }
 
+    // --- 3.7.2: a restart is asked for only when a change needs one ---
+    {
+        // What a mod's notes say of when a change counts.
+        const auto all_say = [](Takes want, std::initializer_list<const wchar_t*> notes) {
+            bool ok = true;
+            for (const wchar_t* n : notes) {
+                if (takes_of(n) != want) {
+                    std::printf("  (not as it should be: %s)\n", utf8(n).c_str());
+                    ok = false;
+                }
+            }
+            return ok;
+        };
+        check(all_say(Takes::kAtOnce,
+                      {L"modmee.ini - read again whenever it changes (no restart needed)",
+                       L"A lock screen. Off: none. A change counts as soon as the file is saved.",
+                       L"Save this file and your status changes within a few seconds, even while you play.",
+                       L"This file is read again when it changes.", L"Takes effect immediately.",
+                       L"You do not need to restart the game.", L"You don't need to restart.",
+                       L"A restart isn\u2019t required.", L"Restart not needed", L"Changes work without restarting the game",
+                       L"Doesn't need the game restarted", L"The mod reloads its settings while the game runs",
+                       L"Hot-reload: just save"}),
+              "3.7.2: notes that say a change counts at once");
+        check(all_say(Takes::kAtStart,
+                      {L"Lines starting with ; are notes. Change a value, save, and restart the game.",
+                       L"MyMod (VISE plugin MyMod.asi): settings, read at game start.",
+                       L"auto, on or off. Restart the game after changing this.", L"needs a restart",
+                       L"Nothing changes until you restart the game", L"Takes effect after a game restart",
+                       L"Loaded once, at startup", L"counts from the next start"}),
+              "3.7.2: notes that ask for a restart, or say it is read as the game starts");
+        check(all_say(Takes::kUnknown,
+                      {L"", L"on or off", L"Restarts the race when you lose it.", L"the restart_key of the race",
+                       L"How long the gun takes to reload", L"Fires all the rockets at once.",
+                       L"The car explodes immediately", L"1 shows a tip naming the photo once it is set, 0 does not.",
+                       L"the look goes on with its outfit at once; the new clothes stay",
+                       L"Read again while you play; a new font needs a restart.", L"Changes are not applied at once",
+                       L"This file is not read again while the game runs", L"Do not change it while playing"}),
+              "3.7.2: notes that say neither, or both ways: not known");
+
+        // ... and which settings of a file they are about.
+        const auto counts = [](const char* text, std::initializer_list<std::pair<const wchar_t*, Takes>> want) {
+            const IniFile ini = read_ini(text, L"mymod.ini");
+            bool ok = true;
+            for (const auto& [key, takes] : want) {
+                const Entry* e = entry(ini, key);
+                if (!e || e->takes != takes) {
+                    std::printf("  (%s: %d)\n", utf8(key).c_str(), e ? static_cast<int>(e->takes) : -1);
+                    ok = false;
+                }
+            }
+            return ok;
+        };
+        check(counts("; MyMod (VISE plugin MyMod.asi): settings, read at game start.\r\n;\r\n"
+                     "; aspect: width / height. The phone's is 0.64.\r\naspect=0.64\r\n"
+                     "; tips: 1 shows a tip, 0 does not.\r\ntips=1\r\n\r\n"
+                     "; lock: a lock screen; Up again opens the phone. A change counts as soon as the\r\n"
+                     ";   file is saved.\r\nlock=1\r\n\r\n; folder: that folder.\r\nfolder=\r\n",
+                     {{L"aspect", Takes::kAtStart}, {L"tips", Takes::kAtStart}, {L"lock", Takes::kAtOnce},
+                      {L"folder", Takes::kAtStart}}),
+              "3.7.2: what the file's title says goes for each setting, but one that says otherwise");
+        check(counts("; Toasts. Also changed in the game: open the list, then Settings.\n; theme: plain or dark\n"
+                     "theme = plain\n; hold: on or off. Restart the game after changing this.\nhold = on\n; size: 1 to 9\n"
+                     "size = 2\n",
+                     {{L"theme", Takes::kUnknown}, {L"hold", Takes::kAtStart}, {L"size", Takes::kUnknown}}),
+              "3.7.2: what one setting's notes say goes for that one alone");
+        check(counts("; Save this file and your status changes within a few seconds, even while you play.\n\n[main]\n"
+                     "name = x\n\n[dev]\n; These are read at game start.\n\nfast = 1\n; slow: how slow\nslow = 2\n[more]\n"
+                     "size = 3\n",
+                     {{L"name", Takes::kAtOnce}, {L"fast", Takes::kAtStart}, {L"slow", Takes::kAtStart},
+                      {L"size", Takes::kAtOnce}}),
+              "3.7.2: a [section]'s notes go for its settings, the ones before any [section] for the file");
+        check(counts("; Races 1.2. Changes apply while you play.\n[races]\nmany = 3\n; Restart the game after a change.\n"
+                     "[cops]\nmany_cops = 2\n[more]\nsize = 1\n",
+                     {{L"many", Takes::kAtOnce}, {L"many_cops", Takes::kAtStart}, {L"size", Takes::kAtOnce}}),
+              "3.7.2: the file's first notes right above its first [section] go for the file, notes above a later one "
+              "for that one");
+        check(counts("; My mod. Restart the game after a change.\nspeed = 3\nsize = 2\n",
+                     {{L"speed", Takes::kAtStart}, {L"size", Takes::kAtStart}}) &&
+                  counts("; on or off, takes effect immediately\nenabled = 1\n; how many\ncount = 3\n",
+                         {{L"enabled", Takes::kAtOnce}, {L"count", Takes::kUnknown}}),
+              "3.7.2: the first notes right above the first setting: a restart may be meant for the whole file, no "
+              "restart is that setting's");
+        check(counts("; fov: the view. Restart the game after changing it.\n; fov = 90\n\nsize = 2\n",
+                     {{L"size", Takes::kUnknown}}),
+              "3.7.2: the notes of a setting put aside go for no other");
+
+        // On the page: the mods as they are, some settings and switches changed.
+        build_fixture();
+        Env re = env;
+        re.turned = std::make_shared<std::vector<std::wstring>>();
+        re.backed_up = std::make_shared<std::vector<std::wstring>>();
+        re.off = std::make_shared<OffFiles>();
+        re.backups = user + L"\\ManageMods\\backups372";
+        Page p = fresh_page(re);
+        const auto mod = [&p](const char* name) -> ModRow& {
+            return p.mods[static_cast<std::size_t>(std::max(0, mod_index(p, name)))];
+        };
+        const auto set = [&](const char* name, const wchar_t* id, const wchar_t* value) {
+            ModRow& m = mod(name);
+            std::string error;
+            const int at_row = row_index(m, id);
+            return at_row >= 0 && save_rows(m, {{at_row, value}}, error);
+        };
+        const auto turn = [&](const char* name, bool on) { set_on(p, mod_index(p, name), on); };
+        const auto says = [&](const char* words, const char* ok_words) {
+            const std::string is = restart_words(p), ok_is = leave_words(kLeaveOk, false, waits_of(p));
+            const bool same = is == words && ok_is == std::string("Saves the changes and goes back to the pause menu.") + ok_words;
+            if (!same)
+                std::printf("  (says: %s | %s)\n", is.c_str(), ok_is.c_str());
+            return same;
+        };
+        const char* const at_start = " They take effect the next time the game starts.";
+        const char* const at_once = " They take effect when you're back in the game.";
+        check(row_named(mod("Phone Wallpaper"), L"move_left_key")->takes == Takes::kAtOnce &&
+                  row_named(mod("Phone Wallpaper"), L"camera")->takes == Takes::kAtStart &&
+                  row_named(mod("Lonely Mod"), L"go")->takes == Takes::kAtStart &&
+                  row_named(mod("Weather"), L"variance")->takes == Takes::kAtStart &&
+                  row_named(mod("Editor"), L"period")->takes == Takes::kAtOnce &&
+                  row_named(mod("Toasts"), L"volume")->takes == Takes::kUnknown,
+              "3.7.2: when each mod takes a change: live= for the keys, its notes for the rest");
+
+        check(set("Editor", L"period", L"1.1") && says("No game restart is needed for the change.", at_once) &&
+                  leave_words(kLeaveOk, true, waits_of(p)) ==
+                      "Saves the changes and goes back to the start menu. They take effect when the game has loaded.",
+              "3.7.2: a mod that reads its file again: no restart");
+        check(set("Phone Wallpaper", L"move_left_key", L"H") && says("No game restart is needed for the changes.", at_once),
+              "3.7.2: and a key of a mod with live=1: no restart");
+        check(set("Weather", L"fair_share", L"41") &&
+                  says("A game restart is required for the changes to Weather. The rest don't need one.", ""),
+              "3.7.2: one that is read as the game starts beside them: whose, and that the rest don't need it");
+        check(set("Phone Wallpaper", L"camera", L"0") &&
+                  says("A game restart is required for the changes to Phone Wallpaper and Weather. The rest don't need one.",
+                       ""),
+              "3.7.2: a mod with a key and such a setting changed: a restart for that mod's changes");
+        drop_changes(p, re);
+        check(set("Weather", L"fair_share", L"41") &&
+                  says("A game restart is required for the change to take effect.", at_start) &&
+                  set("Phone Wallpaper", L"camera", L"0") &&
+                  says("A game restart is required for the changes to take effect.", at_start),
+              "3.7.2: only such ones: a restart is required, as the page always said");
+        drop_changes(p, re);
+        check(set("Toasts", L"volume", L"90") && says("A game restart may be required for the change to take effect.", "") &&
+                  set("Editor", L"period", L"1.1") &&
+                  says("A game restart may be required for some of the changes to take effect.", "") &&
+                  set("Weather", L"fair_share", L"41") &&
+                  says("A game restart is required for some of the changes to take effect.", ""),
+              "3.7.2: a mod whose notes don't say: a restart may be required");
+        drop_changes(p, re);
+        check(set("Lonely Mod", L"go", L"B") && says("The change takes effect once the mod runs.", "") &&
+                  set("Editor", L"period", L"1.1") && says("No game restart is needed for the changes.", ""),
+              "3.7.2: settings of a mod that isn't there wait for the mod");
+        drop_changes(p, re);
+        check(set("Editor", L"period", L"1.1") && set("Editor", L"period", L"1.0") && !any_changes(p),
+              "3.7.2: changed and changed back: nothing to save");
+
+        // Switches: what the game loads as it starts, and scripts.
+        turn("Lone script", false);
+        check(says("No game restart is needed for the change.", at_once) &&
+                  p.status == "Lone script stops once saved, when you're back in the game." &&
+                  status_words(mod("Lone script")) == "Off once saved: it stops when you're back in the game" &&
+                  status_words(mod("Lone script"), true) == "Off once saved: it stops when the game has loaded",
+              "3.7.2: a mod that is a script: VISE stops it while the game runs, no restart");
+        turn("VI-Presence", false);
+        check(says("A game restart is required for the changes to VI-Presence. The rest don't need one.", "") &&
+                  p.status == "VI-Presence turns off when the game restarts." &&
+                  status_words(mod("VI-Presence")) == "Off once saved: it stops when the game restarts",
+              "3.7.2: one the game loaded: a restart");
+        turn("Lone script", true);
+        turn("Parked", true);
+        check(says("A game restart is required for the changes to take effect.", at_start) &&
+                  p.status == "Parked turns on when the game restarts.",
+              "3.7.2: and one it didn't load, turned on");
+        turn("Parked", false);
+        turn("VI-Presence", true);
+        turn("Refused", false);
+        check(says("No game restart is needed for the change.", at_once) &&
+                  p.status == "Refused is off: the game isn't running it now." &&
+                  status_words(mod("Refused")) == "Off once saved: the game isn't running it now",
+              "3.7.2: one the game doesn't run, turned off: no restart");
+        turn("Refused", true);
+        p.start = true;
+        turn("Napping", true);
+        check(p.status == "Napping starts once saved, when the game has loaded.",
+              "3.7.2: a script turned on in the start menu starts when the game has loaded");
+        p.start = false;
+        drop_changes(p, re);
+
+        // Saved, then put back as the running game has it.
+        const auto was_logged = [&logged](const std::string& text) {
+            return std::any_of(logged.begin(), logged.end(),
+                               [&](const std::string& line) { return line.find(text) != std::string::npos; });
+        };
+        turn("VI-Presence", false);
+        turn("Parked", true);
+        turn("Lone script", false);
+        set("Weather", L"fair_share", L"41");
+        logged.clear();
+        leave(p);
+        press_leave(p, kLeaveOk, re);
+        check(p.close &&
+                  was_logged("left with Ok: You turned off Lone script and VI-Presence, turned on Parked, and changed the "
+                             "settings of Weather. A game restart is required for the changes to VI-Presence, Weather and "
+                             "Parked. The rest don't need one.") &&
+                  was_logged("Lone script: turned off (VISE takes it when the game goes on)") &&
+                  was_logged("VI-Presence: turned off (from the next start)") &&
+                  was_logged("Parked: turned on (from the next start)"),
+              "3.7.2: saved; the log says when each counts");
+        p = fresh_page(re);
+        check(!mod("VI-Presence").on && mod("Parked").on && !mod("Lone script").on &&
+                  row_named(mod("Weather"), L"fair_share")->saved == L"41" &&
+                  row_named(mod("Weather"), L"fair_share")->started == L"40",
+              "3.7.2: opened again: the value saved, and the one the game started with");
+        turn("VI-Presence", true);
+        check(says("No game restart is needed for the change.", at_once) &&
+                  p.status == "VI-Presence is on again: the game still runs it." &&
+                  status_words(mod("VI-Presence")) == "On once saved: the game still runs it",
+              "3.7.2: turned off this run and on again: no restart");
+        turn("VI-Presence", false);
+        turn("Parked", false);
+        check(says("No game restart is needed for the change.", at_once) &&
+                  p.status == "Parked is off: the game isn't running it now.",
+              "3.7.2: turned on this run and off again: no restart");
+        turn("Parked", true);
+        check(!any_changes(p) && set("Weather", L"fair_share", L"40") &&
+                  says("No game restart is needed for the change.", at_once) && set("Weather", L"fair_share", L"40.0") &&
+                  says("No game restart is needed for the change.", at_once) && set("Weather", L"fair_share", L"42") &&
+                  says("A game restart is required for the change to take effect.", at_start),
+              "3.7.2: a setting back to what the game started with: no restart; another value: one");
+        drop_changes(p, re);
+        {
+            open_mod(p, "Weather");
+            ModRow& w = mod("Weather");
+            p.row = static_cast<int>(w.rows.size()) - 1;
+            check(w.rows.back().kind == Row::kUndo, "3.7.2: Undo changes is there");
+            page_act(p, kAccept, re, now);
+            check(any_changes(p) && says("No game restart is needed for the change.", at_once),
+                  "3.7.2: Undo changes: back to what the game started with, no restart");
+            keep_window(p);
+        }
+        drop_changes(p, re);
+
+        // One of the files can't be moved: the page stays, and says of the ones moved what is so.
+        CreateDirectoryW((apps + L"\\.disabled").c_str(), nullptr);
+        write_file(apps + L"\\.disabled\\living-cars", "in the way");
+        turn("Lone script", true);
+        turn("Living", false);
+        leave(p);
+        press_leave(p, kLeaveOk, re);
+        check(!p.close && mod("Lone script").on && tag_of(mod("Lone script")).empty() && p.tone == kWarn,
+              "3.7.2: a script turned on is no \"Not running\" while the page stays for another file");
+        DeleteFileW((apps + L"\\.disabled\\living-cars").c_str());
+
+        // Many names: they would not fit, so none is named.
+        {
+            Page many;
+            const char* const names[] = {"VarIable Weather Everywhere", "Phone Wallpaper", "ViceLiving"};
+            for (const char* name : names) {
+                ModRow m;
+                m.name = name;
+                m.key = match_name(from_utf8(name));
+                m.files.push_back({L"x\\a.dll", L"x\\a.dll.disabled", true, false});
+                m.want_on = false;
+                many.mods.push_back(m);
+            }
+            ModRow script = many.mods[0];
+            script.name = "Street Scene";
+            script.watched = true;
+            many.mods.push_back(script);
+            check(restart_words(many) == "A game restart is required for some of the changes to take effect.",
+                  "3.7.2: too many names to fit: \"some of the changes\"");
+            many.mods.erase(many.mods.begin());
+            check(restart_words(many) ==
+                      "A game restart is required for the changes to Phone Wallpaper and ViceLiving. The rest don't need one.",
+                  "3.7.2: the mods that need it, by name");
+        }
+
+        // Each sentence fits where it stands, in the pause menu's look and the start menu's.
+        {
+            std::vector<uint8_t> pixels(1920u * 1080u * 4u, 0);
+            PixelCanvas canvas(pixels.data(), 1920, 1080, 1920 * 4, true);
+            GdiText start_text, game_text;
+            const Painter looks[] = {cpu_painter(canvas, game_text, true, false), cpu_painter(canvas, start_text, false, true)};
+            const std::string widest = "A game restart is required for the changes to Phone Wallpaper, VarIable Weather and Mo. "
+                                       "The rest don't need one.";
+            bool fit = true;
+            for (const Painter& paint : looks) {
+                for (const std::string& text :
+                     {std::string(kNotice), widest,
+                      std::string("A game restart may be required for some of the changes to take effect."),
+                      std::string("The changes take effect once the mods run.")}) {
+                    fit = fit && wrap(paint, text, 26, VISE_TEXT_WEIGHT_REGULAR, 945, 9).size() <= 2 &&
+                          wrap(paint, text, kAskWords, VISE_TEXT_WEIGHT_REGULAR, kAskIn, 9).size() <= 3;
+                }
+                fit = fit && wrap(paint, kNotice, 26, VISE_TEXT_WEIGHT_REGULAR, 945, 9).size() == 1;
+                for (const bool start : {false, true}) {
+                    for (const Waits& w : {Waits{true, false, false, false}, Waits{false, false, true, false}, Waits{}})
+                        fit = fit && wrap(paint, leave_words(kLeaveOk, start, w), kAskUnder, VISE_TEXT_WEIGHT_REGULAR, kAskIn, 9).size() <= 3;
+                }
+            }
+            check(fit, "3.7.2: the sentences fit under the list and in the question, in both looks");
+        }
+        build_fixture();
+    }
+
+    // --- 3.8.0: a mod that runs on its own (an editor in a copy of the game, say), a mod of several files, keys by their number codes ---
+    {
+        check(key_by_code(L"66") == 'B' && key_by_code(L" 9 ") == VK_TAB && key_by_code(L"254") == 254u &&
+                  !key_by_code(L"255") && !key_by_code(L"0") && !key_by_code(L"F11") && !key_by_code(L"-5") &&
+                  !key_by_code(L"1234") && !key_by_code(L"6 6") && !key_by_code(L""),
+              "3.8.0: a key's number code: 66 is B, 9 is Tab, up to 254");
+        const auto by_code = [](const char* text) { return keys_by_code(read_ini(text), {}); };
+        check(by_code("key_open=66\nkey_page=9\n") && by_code("hotkey = 113\n") && by_code("key_a=66\nkey_b=0\nkey_c=\n"),
+              "3.8.0: a file with a code of two digits or more names its keys by codes");
+        check(!by_code("key_a=F11\nkey_b=66\n") && !by_code("key_a=7\n") && !by_code("key_a=B\n") &&
+                  !by_code("size=66\n") && !by_code("license_key=12345\n") && !by_code("") &&
+                  by_code("key_open=66\nkey_repeat_ms=400\n"),
+              "3.8.0: not one with a key's name in it, or with 7 alone (the key 7), or without keys; a number that is no "
+              "key's code says nothing");
+        check(default_by_code(L"B", layouts) == 'B' && default_by_code(L"66", layouts) == 'B' &&
+                  default_by_code(L"Shift", layouts) == VK_SHIFT && default_by_code(L"Tab", layouts) == VK_TAB &&
+                  default_by_code(L"Left", layouts) == VK_LEFT && default_by_code(L"9", layouts) == '9' &&
+                  default_by_code(L"09", layouts) == VK_TAB && default_by_code(L"Caps Lock", layouts) == VK_CAPITAL &&
+                  !default_by_code(L"", layouts) && !default_by_code(L"Mouse4", layouts),
+              "3.8.0: a default= for such a file: a key's name (Shift and Tab too) or its code");
+        const std::vector<std::wstring> day = {L"How the day goes: 1 = like the real clock, 2 = twice as fast, 3 = standing still"};
+        check(choices_of(day, L"2", {}) == std::vector<std::wstring>{L"1", L"2", L"3"} &&
+                  meaning_of(day, L"1") == L"like the real clock" && meaning_of(day, L"3") == L"standing still",
+              "3.8.0: \"How the day goes: 1 = ..., 2 = ...\": 1 is one of the choices, and what it means");
+        check(choices_of({L"The weather there: own = the island's own; game = as in Leonida"}, L"own", {}) ==
+                  std::vector<std::wstring>{L"own", L"game"},
+              "3.8.0: the same for words");
+
+        // A program as it lies beside the game: its launcher, and its editor's
+        // settings file, in a folder of its own. In the game's mods folder: a
+        // folder with a modsettings.ini for the editor, and the travel mod.
+        const std::wstring a = root + L"\\own", mods8 = a + L"\\mods", run8 = a + L"\\runner", door = a + L"\\elsewhere";
+        for (const std::wstring& f : {a, mods8, mods8 + L"\\MapEditor", mods8 + L"\\MapTrips", run8, run8 + L"\\mods",
+                                      run8 + L"\\plugins", run8 + L"\\scripts", door})
+            CreateDirectoryW(f.c_str(), nullptr);
+        const std::wstring launcher = door + L"\\Map Launcher.exe", its_ini = door + L"\\its_settings.ini";
+        const std::string editor_ini =
+            "; Settings of Map Editor. A change made here counts when it starts the next time.\r\n\r\n"
+            "[Editor]\r\n; Distances and speeds in miles instead of kilometers.\r\nmiles=0\r\n"
+            "; How fast the camera flies: 0.25 to 4.00\r\nfly_speed=1.00\r\n"
+            "; Not a setting: the part of the settings page that was open last.\r\nopen_part=7\r\n\r\n"
+            "[Memory]\r\n; Not a setting: where the camera was.\r\ncamera=1 2 3\r\n\r\n"
+            "[Keys]\r\n; Opens and closes the editor.\r\nkey_open=66\r\n; Flies faster while held.\r\nkey_faster=16\r\n"
+            "; Goes to the next page.\r\nkey_page=9\r\n; Lifts the road.\r\nkey_higher=192\r\n; Hides the cars.\r\nkey_cars=0\r\n";
+        const std::string editor_info =
+            "; what the page shows of it\r\n[mod]\r\nname=Map Editor\r\nabout=The island editor.\r\n"
+            "link=github.com/someone/maps\r\nprogram=" + utf8(launcher) + "\r\nfile=" + utf8(its_ini) + "\r\n\r\n"
+            "[key]\r\nid=key_open\r\nname=Open and close the editor\r\ndefault=B\r\nrefuse=1, 2\r\n"
+            "[key]\r\nid=key_faster\r\nname=Fly faster\r\nabout=While held.\r\ndefault=Shift\r\n"
+            "[key]\r\nid=key_cars\r\nname=Hide the cars\r\ndefault=\r\n";
+        const std::string travel_info =
+            "[mod]\r\nname=Map Trips\r\nabout=Travel to islands.\r\nfile=MapTrips.ini\r\nneeds=ViceUnbound\r\n"
+            "parts=MapTrips.asi, MapWorld.asi, guide.luau, sea.dll\r\n[key]\r\nid=travel_key\r\nname=Travel menu\r\n"
+            "default=F11\r\n[key]\r\nid=lost_key\r\nname=Lost\r\ndefault=J\r\n";
+        const std::string travel_ini =
+            "; Settings of Map Trips. A change counts as soon as the file is saved.\r\n\r\n[Time and weather]\r\n"
+            "; The clock's pace, 1.0 is the game's own: 0.1 to 10.0\r\ntime_pace=1.0\r\n"
+            "; The weather on the islands: As in Leonida, Clear, Cloudy, Rain or Storm\r\nweather=As in Leonida\r\n\r\n"
+            "[Travel]\r\n; How you get there: Plane, Boat or Both\r\nhow_you_travel=Plane\r\ntravel_key=F11\r\n\r\n[Islands]\r\n"
+            "; Read at game start.\r\n\r\n; Palms and a small town.\r\nSanta Marea=1\r\nCoral Key=0\r\n";
+        const auto build8 = [&] {
+            write_file(launcher, "MZ");
+            write_file(its_ini, editor_ini);
+            write_file(mods8 + L"\\MapEditor\\modsettings.ini", editor_info);
+            write_file(mods8 + L"\\MapTrips\\modsettings.ini", travel_info);
+            write_file(mods8 + L"\\MapTrips\\MapTrips.ini", travel_ini);
+            write_file(mods8 + L"\\sea.dll", "MZ sea");
+            for (const wchar_t* f : {L"MapTrips.asi", L"MapWorld.asi", L"Other.asi", L"ViceUnbound.asi", L"vise-luau.asi"})
+                write_file(run8 + L"\\plugins\\" + f, std::string("MZ ") + utf8(f));
+            for (const wchar_t* f : {L"guide.luau", L"map_trips_menu.luau"})
+                write_file(run8 + L"\\scripts\\" + f, "-- " + utf8(f));
+        };
+        build8();
+        Places at8 = at;
+        at8.user_mods = mods8;
+        at8.runner_mods = run8 + L"\\mods";
+        at8.plugins = run8 + L"\\plugins";
+        at8.scripts = run8 + L"\\scripts";
+        at8.homes.clear();
+        at8.vise_log = "[ERROR] plugin 'MapWorld.asi' rejected host ABI 1.8 (abi_mismatch)\n";
+        Env e8 = env;
+        e8.backups = a + L"\\backups";
+        e8.backed_up = std::make_shared<std::vector<std::wstring>>();
+        e8.turned = std::make_shared<std::vector<std::wstring>>();
+        e8.off = std::make_shared<OffFiles>();
+        e8.loaded = [](const std::wstring& path) { return lower(leaf(path)) != L"mapworld.asi"; };
+        e8.version = [](const std::wstring& path) {
+            return lower(leaf(path)) == L"map launcher.exe" ? std::string("1.10.0") : std::string();
+        };
+        Page p;
+        const auto fresh8 = [&] {
+            p = Page{};
+            p.mods = find_mods(at8, e8);
+            p.layouts = e8.layouts;
+        };
+        const auto mod = [&p](const char* name) -> ModRow& {
+            return p.mods[static_cast<std::size_t>(std::max(0, mod_index(p, name)))];
+        };
+        const auto list_of = [&](const ModRow& m) {
+            std::string out;
+            for (const Row& r : m.rows)
+                out += (out.empty() ? "" : "|") + r.label + (r.kind == Row::kHeading ? "#" : "") +
+                       (r.text.empty() ? "" : "=" + shown(r, e8.layouts));
+            return out;
+        };
+        const auto press = [&](const char* name, const wchar_t* id, uint32_t vk) {   // a new key for one of its keys
+            p.mod = mod_index(p, name);
+            if (p.mode != kWindow)
+                open_window(p);
+            p.row = row_index(mod(name), id);
+            page_act(p, kAccept, e8, 0.0);
+            page_key(p, vk, 0, e8);
+            if (p.capture)
+                page_act(p, kBack, e8, 0.0);   // refused: waiting for a key no longer
+        };
+        const auto now_in = [&](const wchar_t* key) { return value_in(its_ini, L"Keys", key); };
+
+        fresh8();
+        std::string names;
+        for (const ModRow& m : p.mods)
+            names += (names.empty() ? "" : "|") + m.name;
+        check(names == "Map Editor|Map Trips|Other|ViceUnbound",
+              ("3.8.0: the list: the editor, the travel mod as one row, the others (" + names + ")").c_str());
+        {
+            const ModRow& ed = mod("Map Editor");
+            check(ed.kind == kOwnProgram && ed.running && ed.files.empty() && ed.version == "1.10.0" &&
+                      ed.state == "Runs on its own, not in this game" && status_words(ed) == ed.state &&
+                      tag_of(ed) == "Runs on its own" && std::string(kind_words(ed.kind)) == "Its own program" &&
+                      ed.link == "github.com/someone/maps" && mod_words(ed) == "Enter or a click opens its settings.",
+                  "3.8.0: program=: a mod that runs on its own, its version from that program's file");
+            const std::string o_umlaut = key_cap(192, e8.layouts);
+            check(list_of(ed) == "Editor#|Miles=Off|Fly speed=1.00|Keys#|Open and close the editor=B|Fly faster=Shift|"
+                                 "Page key=Tab|Higher key=" + o_umlaut + "|Hide the cars=None|Restore default keys",
+                  ("3.8.0: its settings: no line it keeps for itself, its keys under their [section], by their names (" +
+                   list_of(ed) + ")").c_str());
+            const Row& open_row = ed.rows[static_cast<std::size_t>(row_index(ed, L"key_open"))];
+            const Row& faster = ed.rows[static_cast<std::size_t>(row_index(ed, L"key_faster"))];
+            check(row_words(ed, open_row).find("Default: B.") != std::string::npos &&
+                      row_words(ed, faster) == "While held. Default: Shift." && faster.default_text == L"16",
+                  "3.8.0: their defaults by name too");
+        }
+
+        // Nothing to turn on or off; a change counts when it starts again.
+        p.mod = mod_index(p, "Map Editor");
+        page_act(p, kExtra, e8, 0.0);
+        check(!any_changes(p) && p.status == "Map Editor runs on its own: there is nothing to turn on or off here.",
+              "3.8.0: Space on it: nothing to turn on or off");
+        open_window(p);
+        p.row = row_index(mod("Map Editor"), L"miles");
+        page_act(p, kRight, e8, 0.0);
+        check(mod("Map Editor").rows[static_cast<std::size_t>(p.row)].text == L"1" &&
+                  restart_words(p) == "The change takes effect the next time Map Editor starts." &&
+                  leave_words(kLeaveOk, false, waits_of(p)) == "Saves the changes and goes back to the pause menu." &&
+                  value_in(its_ini, L"Editor", L"miles") == L"0",
+              "3.8.0: a change of its settings: it takes effect the next time it starts (nothing saved yet)");
+        close_window(p, true);
+
+        // Its keys: a new one is written as a number; one it can't use is
+        // refused; a key another of its keys has is swapped; Space gives the
+        // default back, Shift too.
+        press("Map Editor", L"key_open", 'H');   // this game's headlights
+        check(p.status == "Open and close the editor is now H." &&
+                  mod("Map Editor").rows[static_cast<std::size_t>(p.row)].text == L"72",
+              ("3.8.0: a new key, kept by its number; no word of this game's own keys (" + p.status + ")").c_str());
+        press("Map Editor", L"key_open", 'K');
+        press("Map Editor", L"key_open", '1');
+        check(mod("Map Editor").rows[static_cast<std::size_t>(p.row)].text == L"75", "3.8.0: refuse= counts for it too");
+        press("Map Editor", L"key_open", VK_TAB);
+        check(mod("Map Editor").rows[static_cast<std::size_t>(p.row)].text == L"75", "3.8.0: Tab is no key to pick, as ever");
+        press("Map Editor", L"key_faster", 'K');
+        {
+            const ModRow& ed = mod("Map Editor");
+            check(ed.rows[static_cast<std::size_t>(row_index(ed, L"key_faster"))].text == L"75" &&
+                      ed.rows[static_cast<std::size_t>(row_index(ed, L"key_open"))].text == L"16" &&
+                      p.status.find("Open and close the editor took Shift.") != std::string::npos,
+                  "3.8.0: a key another of its keys has: the two change places");
+        }
+        p.row = row_index(mod("Map Editor"), L"key_faster");
+        page_act(p, kExtra, e8, 0.0);
+        {
+            const ModRow& ed = mod("Map Editor");
+            check(ed.rows[static_cast<std::size_t>(row_index(ed, L"key_faster"))].text == L"16" &&
+                      ed.rows[static_cast<std::size_t>(row_index(ed, L"key_open"))].text == L"75",
+                  "3.8.0: Space gives Fly faster its Shift back");
+        }
+        press("Map Editor", L"key_cars", 'H');
+        const bool cars_h = mod("Map Editor").rows[static_cast<std::size_t>(p.row)].text == L"72";
+        page_act(p, kExtra, e8, 0.0);
+        check(cars_h && mod("Map Editor").rows[static_cast<std::size_t>(p.row)].text == L"0" &&
+                  p.status == "Hide the cars is back to its default: no key.",
+              "3.8.0: no key by default: 0 in such a file");
+        press("Map Editor", L"key_page", 'N');
+        press("Map Editor", L"key_open", 'N');   // the next page's, which modsettings.ini doesn't list
+        {
+            const ModRow& ed = mod("Map Editor");
+            check(ed.rows[static_cast<std::size_t>(row_index(ed, L"key_open"))].text == L"78" &&
+                      ed.rows[static_cast<std::size_t>(row_index(ed, L"key_page"))].text == L"75",
+                  "3.8.0: also with a key only the settings file has");
+        }
+        press("Map Editor", L"key_open", 'K');
+        close_window(p, true);
+        leave(p);
+        press_leave(p, kLeaveOk, e8);
+        check(p.close && now_in(L"key_open") == L"75" && now_in(L"key_faster") == L"16" && now_in(L"key_page") == L"78" &&
+                  now_in(L"key_higher") == L"192" && now_in(L"key_cars") == L"0" &&
+                  value_in(its_ini, L"Editor", L"miles") == L"1" && value_in(its_ini, L"Memory", L"camera") == L"1 2 3",
+              "3.8.0: saved into the file in its own folder");
+        {
+            std::string want = editor_ini;
+            for (const auto& [from, to] : {std::pair<const char*, const char*>{"miles=0", "miles=1"},
+                                           {"key_open=66", "key_open=75"}, {"key_page=9", "key_page=78"}})
+                want.replace(want.find(from), std::strlen(from), to);
+            check(file_text(its_ini) == want, "3.8.0: only those values changed there: notes, sections and its own lines stay");
+        }
+        fresh8();
+        p.mod = mod_index(p, "Map Editor");
+        open_window(p);
+        restore_defaults(p, mod("Map Editor"));
+        check(mod("Map Editor").draft && mod("Map Editor").draft->find("key_open=66\r\n") != std::string::npos &&
+                  mod("Map Editor").draft->find("key_faster=16\r\n") != std::string::npos &&
+                  mod("Map Editor").draft->find("key_cars=0\r\n") != std::string::npos,
+              "3.8.0: Restore default keys writes their numbers");
+
+        // A key only the settings file has, with one's default: they change places.
+        write_file(its_ini, "[Keys]\r\nkey_open=78\r\nkey_faster=16\r\nkey_page=66\r\nkey_cars=0\r\n");
+        fresh8();
+        p.mod = mod_index(p, "Map Editor");
+        open_window(p);
+        restore_defaults(p, mod("Map Editor"));
+        check(mod("Map Editor").draft &&
+                  *mod("Map Editor").draft == "[Keys]\r\nkey_open=66\r\nkey_faster=16\r\nkey_page=78\r\nkey_cars=0\r\n" &&
+                  p.status == "All 3 keys of Map Editor are back to their defaults.",
+              "3.8.0: Restore default keys leaves no two keys the same");
+
+        // Written by somebody else while the page is open: both changes are there.
+        write_file(its_ini, editor_ini);
+        fresh8();
+        p.mod = mod_index(p, "Map Editor");
+        open_window(p);
+        page_act(p, kRight, e8, 0.0);   // miles, its first setting
+        press("Map Editor", L"key_open", 'K');
+        close_window(p, true);
+        {
+            std::string other = editor_ini;
+            other.replace(other.find("fly_speed=1.00"), 14, "fly_speed=2.50");
+            other.replace(other.find("key_page=9"), 10, "key_page=77");
+            write_file(its_ini, other + "\r\n[New]\r\nadded=1\r\n");
+            leave(p);
+            press_leave(p, kLeaveOk, e8);
+            std::string want = other + "\r\n[New]\r\nadded=1\r\n";
+            want.replace(want.find("miles=0"), 7, "miles=1");
+            want.replace(want.find("key_open=66"), 11, "key_open=75");
+            check(p.close && file_text(its_ini) == want, "3.8.0: written by somebody else meanwhile: both changes are in it");
+        }
+
+        // Being written right then: the page waits until it stands still (half a file is never taken for it).
+        write_file(its_ini, editor_ini);
+        fresh8();
+        p.mod = mod_index(p, "Map Editor");
+        open_window(p);
+        page_act(p, kRight, e8, 0.0);
+        close_window(p, true);
+        {
+            const std::string other = editor_ini + "\r\n[New]\r\nadded=1\r\n";
+            Env half = e8;
+            int reads = 0;
+            half.read = [&](const std::wstring& path) {
+                if (lower(path) != lower(its_ini))
+                    return read_file(path);
+                if (++reads == 1)
+                    return std::optional<std::string>(editor_ini.substr(0, 90));   // half of it
+                if (reads == 2)
+                    write_file(its_ini, other);
+                return read_file(path);
+            };
+            leave(p);
+            press_leave(p, kLeaveOk, half);
+            std::string want = other;
+            want.replace(want.find("miles=0"), 7, "miles=1");
+            check(p.close && reads >= 3 && file_text(its_ini) == want, "3.8.0: being written right then: the whole new file, with the change in it");
+        }
+
+        // keys=codes says for certain how its keys are written; a default the page can't read is left alone.
+        write_file(mods8 + L"\\MapEditor\\modsettings.ini",
+                   "[mod]\r\nname=Map Editor\r\nprogram=" + utf8(launcher) + "\r\nfile=" + utf8(its_ini) + "\r\nkeys=codes\r\n"
+                   "[key]\r\nid=key_open\r\nname=Open\r\ndefault=Mouse4\r\n");
+        write_file(its_ini, "key_open=0\r\nkey_page=9\r\n");
+        fresh8();
+        press("Map Editor", L"key_page", 'K');
+        press("Map Editor", L"key_open", 'N');
+        page_act(p, kExtra, e8, 0.0);
+        check(mod("Map Editor").draft && *mod("Map Editor").draft == "key_open=78\r\nkey_page=75\r\n" &&
+                  p.status == "Open has no default here.",
+              "3.8.0: keys=codes: numbers even where the file doesn't show it; a default it can't read is none");
+        restore_defaults(p, mod("Map Editor"));
+        check(*mod("Map Editor").draft == "key_open=78\r\nkey_page=75\r\n", "3.8.0: and Restore default keys leaves that key");
+
+        // A new key for one of the editor's keys, pressed with `held`. True: taken; `asked`: what the page said before.
+        std::string asked;
+        const auto press_with = [&](const wchar_t* id, uint32_t vk, uint32_t held) {
+            p.mod = mod_index(p, "Map Editor");
+            if (p.mode != kWindow)
+                open_window(p);
+            p.row = row_index(mod("Map Editor"), id);
+            page_act(p, kAccept, e8, 0.0);
+            asked = p.status;
+            page_key(p, vk, held, e8);
+            const bool taken = !p.capture;
+            p.capture = false;
+            return taken;
+        };
+        const auto text_of = [&](const wchar_t* id) {
+            const ModRow& ed = mod("Map Editor");
+            return ed.rows[static_cast<std::size_t>(row_index(ed, id))].text;
+        };
+        fresh8();
+        check(press_with(L"key_page", 'K', VISE_KEY_MOD_CTRL) && text_of(L"key_page") == L"75" &&
+                  asked == "Press a key for Page key. Esc cancels.",
+              "3.8.0: keys=codes alone: nothing can be held with a key");
+
+        // Keys held together, kept as one number.
+        {
+            const KeyCodes with = key_codes(L"codes, Ctrl 256, Shift 512, Alt 1024");
+            const auto reads = [&](const wchar_t* text, uint32_t want, uint32_t want_held) {
+                uint32_t vk = 0, held = 0;
+                return read_code(text, with, vk, held) == (want != 0) && vk == want && held == want_held &&
+                       (!want || code_text(vk, held, with) == text);
+            };
+            check(with.on && with.ctrl == 256 && with.shift == 512 && with.alt == 1024 && reads(L"66", 'B', 0) &&
+                      reads(L"322", 'B', VISE_KEY_MOD_CTRL) && reads(L"624", VK_F1, VISE_KEY_MOD_SHIFT) &&
+                      reads(L"1347", 'C', VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT) && code_text(0, VISE_KEY_MOD_CTRL, with) == L"0",
+                  "3.8.0: keys held together as one number: 1347 is Ctrl+Alt+C");
+            check(reads(L"0", 0, 0) && reads(L"256", 0, 0) && reads(L"1791", 0, 0) && reads(L"2114", 0, 0) &&
+                      reads(L"-66", 0, 0) && reads(L"1234567890", 0, 0) && reads(L"", 0, 0),
+                  "3.8.0: Ctrl alone, a number with something else in it: no key");
+            const KeyCodes odd = key_codes(L"codes, Ctrl 128, Shift 300, Alt 512, Win 1024");
+            const KeyCodes twice = key_codes(L"codes, Ctrl 256, Shift 256");
+            check(key_codes(L"codes").on && !key_codes(L"codes").ctrl && !key_codes(L"names, Ctrl 256").on &&
+                      !key_codes(L"names, Ctrl 256").ctrl && !key_codes(L"").on && odd.on && !odd.ctrl && !odd.shift &&
+                      odd.alt == 512 && twice.ctrl == 256 && !twice.shift,
+                  "3.8.0: keys=: a number no key could be read back from is left out");
+            uint32_t also = 0;
+            check(default_by_code(L"Ctrl+R", layouts, with, &also) == 'R' && also == VISE_KEY_MOD_CTRL &&
+                      default_by_code(L"1347", layouts, with, &also) == 'C' &&
+                      also == (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT) && default_by_code(L"Shift", layouts, with, &also) == VK_SHIFT &&
+                      also == 0 && !default_by_code(L"Ctrl+R", layouts) &&
+                      !default_by_code(L"Alt+R", layouts, key_codes(L"codes, Ctrl 256"), &also),
+                  "3.8.0: a default= held with others, where the mod takes that");
+        }
+        write_file(mods8 + L"\\MapEditor\\modsettings.ini",
+                   "[mod]\r\nname=Map Editor\r\nprogram=" + utf8(launcher) + "\r\nfile=" + utf8(its_ini) +
+                       "\r\nkeys=codes, Ctrl 256, Shift 512, Alt 1024\r\nkeys_refused=1, Ctrl+1, Ctrl+Z, Delete\r\n"
+                       "keys_needed=key_open\r\n[key]\r\nid=key_open\r\nname=Open\r\ndefault=B\r\n"
+                       "[key]\r\nid=key_paint\r\nname=Paint\r\ndefault=\r\n"
+                       "[key]\r\nid=key_roads\r\nname=Roads\r\ndefault=Ctrl+R\r\nrefuse=K\r\n");
+        const std::string held_ini =
+            "[Keys]\r\nkey_open=322\r\nkey_paint=0\r\nkey_roads=1347\r\nkey_page=9\r\nkey_cars=4000\r\n";
+        write_file(its_ini, held_ini);
+        fresh8();
+        check(list_of(mod("Map Editor")) == "Keys#|Open=Ctrl+B|Paint=None|Roads=Ctrl+Alt+C|Page key=Tab|Cars key=4000|"
+                                            "Restore default keys|Undo changes",
+              ("3.8.0: keys held together by their names; a number that is no key as it is (" + list_of(mod("Map Editor")) +
+               ")").c_str());
+        check(press_with(L"key_paint", 'K', VISE_KEY_MOD_CTRL) && text_of(L"key_paint") == L"331" &&
+                  asked == "Press a key for Paint, alone or with Ctrl, Shift or Alt. Esc cancels." &&
+                  p.status == "Paint is now Ctrl+K.",
+              "3.8.0: Ctrl+K taken, as one number");
+        check(press_with(L"key_page", 'K', 0) && text_of(L"key_page") == L"75" && text_of(L"key_paint") == L"331",
+              "3.8.0: K alone is another key than Ctrl+K");
+        check(press_with(L"key_page", 'K', VISE_KEY_MOD_CTRL) && text_of(L"key_page") == L"331" &&
+                  text_of(L"key_paint") == L"75" && p.status == "Page key is now Ctrl+K. Paint took K.",
+              "3.8.0: Ctrl+K, which another has: the two change places");
+        check(!press_with(L"key_page", 'Z', VISE_KEY_MOD_CTRL) &&
+                  p.status == "Map Editor can't use Ctrl+Z for Page key. Pick another key." &&
+                  !press_with(L"key_page", '1', 0) && !press_with(L"key_page", '1', VISE_KEY_MOD_CTRL) &&
+                  !press_with(L"key_page", VK_DELETE, 0) && text_of(L"key_page") == L"331" &&
+                  !press_with(L"key_roads", 'K', 0) && text_of(L"key_roads") == L"1347",
+              "3.8.0: keys_refused= counts for all its keys, refuse= for one");
+        check(press_with(L"key_page", 'Z', 0) && text_of(L"key_page") == L"90" &&
+                  press_with(L"key_page", '1', VISE_KEY_MOD_ALT) && text_of(L"key_page") == L"1073" &&
+                  press_with(L"key_page", VK_DELETE, VISE_KEY_MOD_SHIFT) && text_of(L"key_page") == L"558" &&
+                  press_with(L"key_page", VK_NUMPAD1, 0) && text_of(L"key_page") == L"97",
+              "3.8.0: each for itself: Z alone, Alt+1 and the number pad's 1 are fine");
+        check(!press_with(L"key_page", 'M', VISE_KEY_MOD_CTRL | VISE_KEY_MOD_SHIFT | VISE_KEY_MOD_ALT) &&
+                  p.status == "Three keys together at most. Pick another key." && text_of(L"key_page") == L"97" &&
+                  press_with(L"key_page", 'M', VISE_KEY_MOD_CTRL | VISE_KEY_MOD_SHIFT) && text_of(L"key_page") == L"845",
+              "3.8.0: three keys together at most");
+        p.row = row_index(mod("Map Editor"), L"key_paint");
+        page_act(p, kExtra, e8, 0.0);
+        check(text_of(L"key_paint") == L"0" && !press_with(L"key_paint", 'B', VISE_KEY_MOD_CTRL) &&
+                  p.status == "Ctrl+B is taken: Open can't be without a key. Pick another key." &&
+                  text_of(L"key_open") == L"322" && text_of(L"key_paint") == L"0",
+              "3.8.0: keys_needed=: that key isn't left without one");
+        check(press_with(L"key_page", 'B', VISE_KEY_MOD_CTRL) && text_of(L"key_page") == L"322" && text_of(L"key_open") == L"845",
+              "3.8.0: but it can change places with another");
+        check(press_with(L"key_open", 'B', VISE_KEY_MOD_ALT) && text_of(L"key_open") == L"1090", "3.8.0: Alt+B");
+        page_act(p, kExtra, e8, 0.0);
+        const std::string back_to_b = p.status;
+        page_act(p, kExtra, e8, 0.0);
+        check(text_of(L"key_open") == L"66" && back_to_b == "Open is now B." && p.status == "Open has its default, B, already.",
+              "3.8.0: Alt+B isn't its default, B is");
+        p.row = row_index(mod("Map Editor"), L"key_roads");
+        check(row_words(mod("Map Editor"), mod("Map Editor").rows[static_cast<std::size_t>(p.row)]) == "Roads. Default: Ctrl+R.",
+              "3.8.0: a default held with Ctrl, by its name");
+        page_act(p, kExtra, e8, 0.0);
+        check(text_of(L"key_roads") == L"338", "3.8.0: and given back");
+        check(stops_wait(p, VK_BACK, kBack) && stops_wait(p, VK_ESCAPE, kBack) && stops_wait(p, VK_ESCAPE, kClose) &&
+                  !stops_wait(p, 'R', kBack) && stops_wait(p, 'M', kClose) && !stops_wait(p, VK_SPACE, kExtra),
+              "3.8.0: Backspace and Esc end the wait for a key; R, which is B under VODKA, is a new one");
+        close_window(p, true);
+        leave(p);
+        press_leave(p, kLeaveOk, e8);
+        fresh8();
+        check(file_text(its_ini) == "[Keys]\r\nkey_open=66\r\nkey_paint=0\r\nkey_roads=338\r\nkey_page=322\r\nkey_cars=4000\r\n" &&
+                  list_of(mod("Map Editor")) == "Keys#|Open=B|Paint=None|Roads=Ctrl+R|Page key=Ctrl+B|Cars key=4000|"
+                                                "Restore default keys|Undo changes",
+              ("3.8.0: saved, and read again (" + list_of(mod("Map Editor")) + ")").c_str());
+        write_file(its_ini, "[Keys]\r\nkey_open=322\r\nkey_paint=77\r\nkey_roads=75\r\nkey_page=66\r\nkey_cars=338\r\n");
+        fresh8();
+        p.mod = mod_index(p, "Map Editor");
+        open_window(p);
+        restore_defaults(p, mod("Map Editor"));
+        check(mod("Map Editor").draft &&
+                  *mod("Map Editor").draft ==
+                      "[Keys]\r\nkey_open=66\r\nkey_paint=0\r\nkey_roads=338\r\nkey_page=322\r\nkey_cars=75\r\n" &&
+                  shown(mod("Map Editor").rows[static_cast<std::size_t>(row_index(mod("Map Editor"), L"key_page"))], e8.layouts) ==
+                      "Ctrl+B",
+              "3.8.0: Restore default keys with keys held together: no two the same");
+
+        // Corner cases.
+        const auto editor_with = [&](const std::string& info, const std::string& ini) {
+            write_file(mods8 + L"\\MapEditor\\modsettings.ini",
+                       "[mod]\r\nname=Map Editor\r\nprogram=" + utf8(launcher) + "\r\nfile=" + utf8(its_ini) +
+                           "\r\nkeys=codes, Ctrl 256, Shift 512, Alt 1024\r\n" + info);
+            write_file(its_ini, ini);
+            fresh8();
+            p.mod = mod_index(p, "Map Editor");
+            open_window(p);
+        };
+        const auto restored = [&](const char* name) {
+            restore_defaults(p, mod(name));
+            return mod(name).draft.value_or("");
+        };
+        const std::string open_b = "[key]\r\nid=key_open\r\nname=Open\r\ndefault=B\r\n",
+                          paint_none = "[key]\r\nid=key_paint\r\nname=Paint\r\ndefault=\r\n",
+                          roads_ctrl_r = "[key]\r\nid=key_roads\r\nname=Roads\r\ndefault=Ctrl+R\r\n";
+        editor_with(open_b + paint_none + roads_ctrl_r, "[Keys]\r\nkey_open=9\r\nkey_paint=0\r\nkey_roads=66\r\nkey_page=338\r\n");
+        check(restored("Map Editor") == "[Keys]\r\nkey_open=66\r\nkey_paint=0\r\nkey_roads=338\r\nkey_page=9\r\n",
+              "3.8.0: Restore default keys, a key that changed places twice: it gets the one that is free");
+        editor_with("keys_needed=key_page\r\n" + open_b + paint_none, "[Keys]\r\nkey_open=0\r\nkey_paint=75\r\nkey_page=66\r\n");
+        check(restored("Map Editor") == "[Keys]\r\nkey_open=0\r\nkey_paint=0\r\nkey_page=66\r\n" &&
+                  p.status == "The keys of Map Editor are back to their defaults, all but Open: Page key can't be without B.",
+              ("3.8.0: Restore default keys takes no needed key away (" + p.status + ")").c_str());
+        editor_with("keys_needed=key_open\r\n[key]\r\nid=key_open\r\nname=Open\r\ndefault=\r\n" + roads_ctrl_r,
+                    "[Keys]\r\nkey_open=338\r\nkey_roads=66\r\n");
+        check(restored("Map Editor") == "[Keys]\r\nkey_open=66\r\nkey_roads=338\r\n" &&
+                  p.status == "The key of Map Editor is back to its default.",
+              "3.8.0: Restore default keys, one without a default of its own makes way for another's");
+        write_file(mods8 + L"\\MapTrips\\modsettings.ini",
+                   "[mod]\r\nname=Map Trips\r\nfile=MapTrips.ini\r\nkeys_needed=travel_key\r\nkeys_refused=Ctrl+Z\r\n"
+                   "[key]\r\nid=travel_key\r\nname=Travel menu\r\ndefault=\r\n[key]\r\nid=lost_key\r\nname=Lost\r\ndefault=J\r\n");
+        write_file(mods8 + L"\\MapTrips\\MapTrips.ini",
+                   "travel_key=J\r\nlost_key=F11\r\n; Opens the list. Keys held together work too (Ctrl+Shift+A).\r\nlist_key=Ctrl+M\r\n");
+        fresh8();
+        check(restored("Map Trips").find("travel_key=F11\r\nlost_key=J\r\n") == 0, "3.8.0: the same where keys are written by name");
+        {
+            p.mod = mod_index(p, "Map Trips");
+            open_window(p);
+            p.row = row_index(mod("Map Trips"), L"list_key");
+            page_act(p, kAccept, e8, 0.0);
+            page_key(p, 'Z', VISE_KEY_MOD_CTRL, e8);
+            const bool kept = p.capture && p.status.find("can't use Ctrl+Z") != std::string::npos;
+            page_key(p, 'Z', 0, e8);
+            check(kept && !p.capture && mod("Map Trips").rows[static_cast<std::size_t>(p.row)].text == L"Z",
+                  "3.8.0: keys_refused= with keys held together, written by name");
+        }
+        editor_with("[key]\r\nid=key_open\r\nname=Open\r\ndefault=B\r\nrefuse=90\r\n", "[Keys]\r\nkey_open=66\r\nkey_page=90\r\n");
+        check(!press_with(L"key_page", 'B', 0) && p.status == "B is taken: Open can't use Z in its place. Pick another key." &&
+                  text_of(L"key_open") == L"66" && text_of(L"key_page") == L"90" && !press_with(L"key_open", 'Z', 0),
+              ("3.8.0: a key that changes places goes to no setting that can't take it; refuse= by number (" + p.status + ")").c_str());
+        page_act(p, kAccept, e8, 0.0);
+        page_key(p, VK_BACK, 0, e8);
+        check(!p.capture && p.status == "Open stays B." && !stops_wait(p, VK_CONTROL, kBack) && !stops_wait(p, VK_SHIFT, kBack),
+              "3.8.0: Backspace always ends the wait, Ctrl and Shift never do");
+        editor_with("[key]\r\nid=key_open\r\nname=Open\r\ndefault=0\r\n", "[Keys]\r\nkey_open=66\r\n");
+        p.row = row_index(mod("Map Editor"), L"key_open");
+        page_act(p, kExtra, e8, 0.0);
+        check(text_of(L"key_open") == L"0" && p.status == "Open is back to its default: no key.", "3.8.0: default=0 among numbers: no key");
+
+        // One key may do several things (keys_shared=1): nothing changes places, and the page says who has it too.
+        const std::string shared_keys = "[Keys]\r\nkey_open=66\r\nkey_paint=0\r\nkey_roads=338\r\nkey_page=9\r\nkey_cars=0\r\n";
+        editor_with("keys_shared=1\r\nkeys_needed=key_open\r\nkeys_refused=1\r\n" + open_b + paint_none + roads_ctrl_r, shared_keys);
+        check(press_with(L"key_paint", 'B', 0) && text_of(L"key_paint") == L"66" && text_of(L"key_open") == L"66" &&
+                  p.status == "Paint is now B. Open uses it too.",
+              ("3.8.0: keys_shared=1: one key for two things (" + p.status + ")").c_str());
+        check(press_with(L"key_page", 'B', 0) && p.status == "Page key is now B. Open and Paint use it too." &&
+                  press_with(L"key_cars", 'B', 0) && p.status == "Cars key is now B. Open, Paint and 1 more use it too." &&
+                  press_with(L"key_cars", 'B', 0) && p.status == "Cars key is B already.",
+              ("3.8.0: ... for three and four (" + p.status + ")").c_str());
+        check(press_with(L"key_open", 'N', 0) && text_of(L"key_open") == L"78" && text_of(L"key_paint") == L"66" &&
+                  p.status == "Open is now N." && !press_with(L"key_open", '1', 0) && press_with(L"key_open", 'R', VISE_KEY_MOD_CTRL) &&
+                  text_of(L"key_roads") == L"338" && p.status == "Open is now Ctrl+R. Roads uses it too.",
+              ("3.8.0: ... one of them gets another key, the others keep theirs (" + p.status + ")").c_str());
+        check(restored("Map Editor") == "[Keys]\r\nkey_open=66\r\nkey_paint=0\r\nkey_roads=338\r\nkey_page=66\r\nkey_cars=66\r\n" &&
+                  p.status == "All 3 keys of Map Editor are back to their defaults.",
+              ("3.8.0: ... Restore default keys leaves the keys without a default alone (" + p.status + ")").c_str());
+        editor_with("keys_shared=0\r\n" + open_b + paint_none, shared_keys);
+        check(press_with(L"key_page", 'B', 0) && text_of(L"key_open") == L"9" && p.status == "Page key is now B. Open took Tab.",
+              ("3.8.0: keys_shared=0: they change places (" + p.status + ")").c_str());
+        // ... and with keys written by name, one of them in the settings file alone.
+        for (const bool shared : {true, false}) {
+            write_file(mods8 + L"\\MapTrips\\modsettings.ini",
+                       std::string("[mod]\r\nname=Map Trips\r\nfile=MapTrips.ini\r\n") + (shared ? "keys_shared=1\r\n" : "") +
+                           "[key]\r\nid=travel_key\r\nname=Travel menu\r\ndefault=J\r\n");
+            write_file(mods8 + L"\\MapTrips\\MapTrips.ini",
+                       "travel_key=J\r\n; Opens the list. Keys held together work too (Ctrl+Shift+A).\r\nlist_key=F11\r\n");
+            fresh8();
+            p.mod = mod_index(p, "Map Trips");
+            open_window(p);
+            const auto give = [&](const wchar_t* id, uint32_t vk) {
+                p.row = row_index(mod("Map Trips"), id);
+                page_act(p, kAccept, e8, 0.0);
+                page_key(p, vk, 0, e8);
+                p.capture = false;
+                return p.status;
+            };
+            const std::string one = give(L"travel_key", VK_F11), none = give(L"list_key", 'J'), two = give(L"list_key", VK_F11);
+            check(one.find("Travel menu is now F11.") == 0 && none.find("List key is now J.") == 0 && two.find("List key is now F11.") == 0 &&
+                      (one.find(" List key uses it too.") != std::string::npos) == shared &&
+                      (two.find(" Travel menu uses it too.") != std::string::npos) == shared && none.find(" Travel menu uses it too.") == std::string::npos &&
+                      mod("Map Trips").draft.value_or("").find("travel_key=F11\r\n") == 0 &&
+                      mod("Map Trips").draft.value_or("").find("\r\nlist_key=F11\r\n") != std::string::npos,
+                  ((shared ? "3.8.0: keys_shared=1 with keys by name, one in the settings file alone (" : "3.8.0: ... without it: no word of it (") +
+                   one + " | " + none + " | " + two + ")")
+                      .c_str());
+        }
+
+        // A key the settings file has no line for yet (a newer version that hasn't run): with the others, not at the end.
+        const std::string with_tools = "[Keys]\r\nkey_open=66\r\nkey_roads=338\r\n\r\n[Tools]\r\nsize=40\r\n";
+        editor_with(open_b + paint_none + roads_ctrl_r, with_tools);
+        check(list_of(mod("Map Editor")).find("Keys#|Open=B|Roads=Ctrl+R|Paint=None|Tools#|Size=40|") == 0,
+              ("3.8.0: a key without a line stands with the others (" + list_of(mod("Map Editor")) + ")").c_str());
+        check(press_with(L"key_paint", 'P', 0) &&
+                  mod("Map Editor").draft == "[Keys]\r\nkey_open=66\r\nkey_roads=338\r\nkey_paint=80\r\n\r\n[Tools]\r\nsize=40\r\n",
+              "3.8.0: and its line goes there too");
+        write_file(its_ini, with_tools + "added=1\r\n");
+        close_window(p, true);
+        leave(p);
+        press_leave(p, kLeaveOk, e8);
+        check(file_text(its_ini) == "[Keys]\r\nkey_open=66\r\nkey_roads=338\r\nkey_paint=80\r\n\r\n[Tools]\r\nsize=40\r\nadded=1\r\n",
+              "3.8.0: also when somebody else wrote the file meanwhile");
+        build8();
+
+        // Its settings file not made yet, its launcher gone, a settings file that isn't there.
+        DeleteFileW(its_ini.c_str());
+        fresh8();
+        check(!has_rows(mod("Map Editor")) &&
+                  mod_words(mod("Map Editor")) ==
+                      "Its settings file, its_settings.ini, isn't there yet: Map Editor makes it.",
+              "3.8.0: its settings file isn't there yet: the page says so");
+        DeleteFileW(launcher.c_str());
+        fresh8();
+        check(mod("Map Editor").kind == kOwnProgram && !mod("Map Editor").running &&
+                  mod("Map Editor").state == "Its program wasn't found" && tag_of(mod("Map Editor")) == "Not found" &&
+                  mod("Map Editor").version.empty() &&
+                  mod("Map Editor").problem == "Its settings file, its_settings.ini, wasn't found.",
+              "3.8.0: its program is gone: the page says so");
+        // A plugin of that name in the game: program= counts for nothing.
+        build8();
+        write_file(run8 + L"\\plugins\\MapEditor.asi", "MZ");
+        fresh8();
+        check(mod("Map Editor").kind == kVisePlugin && mod("Map Editor").files.size() == 1 &&
+                  mod("Map Editor").state == "Running",
+              "3.8.0: with a plugin of its own in the game it is a mod of the game, with a switch");
+        DeleteFileW((run8 + L"\\plugins\\MapEditor.asi").c_str());
+
+        // The travel mod: several files, one row and one switch; what it needs.
+        fresh8();
+        {
+            const ModRow& tr = mod("Map Trips");
+            check(tr.files.size() == 5 && lower(leaf(tr.files[0].on_path)) == L"maptrips.asi" && tr.needs == "ViceUnbound" &&
+                      tr.why == "MapWorld.asi: rejected host ABI 1.8 (abi_mismatch)",
+                  "3.8.0: parts=: the plugin, its helper, a mod of VODKA's and two scripts are one mod; needs=: what it needs");
+            check(list_of(tr) == "Time and weather#|Time pace=1.0|Weather=As in Leonida|Travel#|How you travel=Plane|"
+                                 "Travel menu=F11|Lost=J|Islands#|Santa Marea=On|Coral Key=Off|Restore default keys",
+                  ("3.8.0: its key stands under its [section], one without a line after it (" + list_of(tr) + ")").c_str());
+        }
+        set_on(p, mod_index(p, "ViceUnbound"), false);
+        check(p.tone == kWarn && p.status.find("Map Trips") != std::string::npos,
+              "3.8.0: turning off what it needs is said");
+        set_on(p, mod_index(p, "ViceUnbound"), true);
+        set_on(p, mod_index(p, "Map Trips"), false);
+        leave(p);
+        press_leave(p, kLeaveOk, e8);
+        check(!path_exists(run8 + L"\\plugins\\MapTrips.asi") && !path_exists(run8 + L"\\plugins\\MapWorld.asi") &&
+                  !path_exists(run8 + L"\\scripts\\guide.luau") && !path_exists(run8 + L"\\scripts\\map_trips_menu.luau") &&
+                  !path_exists(mods8 + L"\\sea.dll") && path_exists(mods8 + L"\\sea.dll.disabled") &&
+                  path_exists(run8 + L"\\plugins\\.disabled\\MapWorld.asi") && path_exists(run8 + L"\\plugins\\Other.asi"),
+              "3.8.0: turned off, all its files go");
+        fresh8();
+        check(!mod("Map Trips").on && mod("Map Trips").files.size() == 5 && p.mods.size() == 4,
+              "3.8.0: off, it is still one row");
+        set_on(p, mod_index(p, "Map Trips"), true);
+        leave(p);
+        press_leave(p, kLeaveOk, e8);
+        fresh8();
+        check(mod("Map Trips").on && path_exists(run8 + L"\\plugins\\MapWorld.asi") && path_exists(mods8 + L"\\sea.dll"),
+              "3.8.0: turned on, all of them come back");
+        DeleteFileW((run8 + L"\\plugins\\MapTrips.asi").c_str());
+        fresh8();
+        check(mod_index(p, "MapWorld") >= 0 && mod("Map Trips").files.empty() &&
+                  mod("Map Trips").state == "Its plugin wasn't found",
+              "3.8.0: without the mod its helper is a mod of its own");
+
+        // A part that was turned off by itself: the page says so, and its switch, turned and back, mends it.
+        build8();
+        fresh8();
+        check(mod_index(p, "MapWorld") < 0 && mod("Map Trips").state == "Running", "3.8.0: all of it on: it runs");
+        {
+            std::string error;
+            const std::wstring world = run8 + L"\\plugins\\MapWorld.asi", world_off = run8 + L"\\plugins\\.disabled\\MapWorld.asi";
+            move_path(world, world_off, &error);
+            fresh8();
+            check(mod("Map Trips").on && mod("Map Trips").state == "Running, without MapWorld.asi" &&
+                      tag_of(mod("Map Trips")) == "Partly off" && !any_changes(p) &&
+                      mod_words(mod("Map Trips")).find("MapWorld.asi is off: turn the mod off and on again here") !=
+                          std::string::npos,
+                  "3.8.0: a part of it is off: the page says which");
+            const int at_row = mod_index(p, "Map Trips");
+            set_on(p, at_row, false);
+            check(any_changes(p) && status_words(mod("Map Trips")) == "Off once saved: it stops when the game restarts",
+                  "3.8.0: its switch turned: off, all of it");
+            set_on(p, at_row, true);
+            check(any_changes(p) && status_words(mod("Map Trips")) == "On once saved, all of it" &&
+                      p.status == "Map Trips turns on, all of it, when the game restarts." &&
+                      restart_words(p) == "A game restart is required for the change to take effect." &&
+                      changes_words(p) == "You turned on Map Trips.",
+                  "3.8.0: and back: on, all of it, after a restart");
+            leave(p);
+            press_leave(p, kLeaveOk, e8);
+            check(p.close && path_exists(world) && !path_exists(world_off), "3.8.0: saved, the part is on again");
+            fresh8();
+            check(mod("Map Trips").state == "Running" && tag_of(mod("Map Trips")).empty(), "3.8.0: and nothing to say any more");
+            // The other way round: the mod off, a part of it on.
+            move_path(run8 + L"\\plugins\\MapTrips.asi", run8 + L"\\plugins\\.disabled\\MapTrips.asi", &error);
+            e8.loaded = [](const std::wstring& path) {
+                return lower(leaf(path)) != L"mapworld.asi" && lower(leaf(path)) != L"maptrips.asi";
+            };
+            fresh8();
+            check(!mod("Map Trips").on && mod("Map Trips").state.find("Off, but not ") == 0 &&
+                      tag_of(mod("Map Trips")) == "Partly on",
+                  "3.8.0: the mod off, a part of it on: said too");
+            set_on(p, mod_index(p, "Map Trips"), true);
+            set_on(p, mod_index(p, "Map Trips"), false);
+            leave(p);
+            press_leave(p, kLeaveOk, e8);
+            check(p.close && !path_exists(world) && path_exists(world_off) && !path_exists(mods8 + L"\\sea.dll"),
+                  "3.8.0: its switch turned and back: off, all of it");
+            fresh8();
+            set_on(p, mod_index(p, "Map Trips"), true);
+            leave(p);
+            press_leave(p, kLeaveOk, e8);
+            e8.loaded = [](const std::wstring& path) { return lower(leaf(path)) != L"mapworld.asi"; };
+        }
+
+        // A part with a folder of its own gets no row for it; a file that two mods name stays a mod of its own.
+        CreateDirectoryW((mods8 + L"\\MapWorld").c_str(), nullptr);
+        write_file(mods8 + L"\\MapWorld\\modsettings.ini", "[mod]\r\nname=Map World\r\nversion=2.0\r\n");
+        fresh8();
+        check(p.mods.size() == 4 && mod_index(p, "Map World") < 0, "3.8.0: a part's own folder makes no row beside its mod's");
+        CreateDirectoryW((mods8 + L"\\Other").c_str(), nullptr);
+        write_file(mods8 + L"\\Other\\modsettings.ini", "[mod]\r\nname=Other\r\nparts=MapWorld.asi\r\n");
+        fresh8();
+        check(p.mods.size() == 5 && mod_index(p, "Map World") >= 0 && mod("Map Trips").files.size() == 4 &&
+                  mod("Other").files.size() == 1,
+              "3.8.0: a file two mods name stays a mod of its own");
+        for (const wchar_t* f : {L"\\Other\\modsettings.ini", L"\\MapWorld\\modsettings.ini"})
+            DeleteFileW((mods8 + f).c_str());
+        // Two files of one name, a mod of VODKA's and a VISE plugin: one of them can be the other's part.
+        CreateDirectoryW((mods8 + L"\\Twin").c_str(), nullptr);
+        write_file(mods8 + L"\\Twin.dll", "MZ");
+        write_file(run8 + L"\\plugins\\Twin.asi", "MZ");
+        fresh8();
+        const bool two_rows = p.mods.size() == 6;
+        write_file(mods8 + L"\\Twin\\modsettings.ini", "[mod]\r\nname=Twin\r\nparts=Twin.asi\r\n");
+        fresh8();
+        check(two_rows && p.mods.size() == 5 && mod("Twin").kind == kVodkaMod && mod("Twin").files.size() == 2,
+              "3.8.0: Twin.dll with parts=Twin.asi: one mod");
+        for (const std::wstring& f : {mods8 + L"\\Twin\\modsettings.ini", mods8 + L"\\Twin.dll", run8 + L"\\plugins\\Twin.asi"})
+            DeleteFileW(f.c_str());
+
+        // A mod that is a script can name its parts too, whatever their names.
+        CreateDirectoryW((mods8 + L"\\Tour").c_str(), nullptr);
+        write_file(mods8 + L"\\Tour\\modsettings.ini", "[mod]\r\nname=Tour\r\nparts=TourHelper.asi, a.luau, tour.luau, none.asi\r\n");
+        write_file(run8 + L"\\plugins\\TourHelper.asi", "MZ");
+        write_file(run8 + L"\\scripts\\a.luau", "-- a");
+        write_file(run8 + L"\\scripts\\tour.luau", "-- tour");
+        fresh8();
+        check(mod("Tour").kind == kViseScript && mod("Tour").files.size() == 3 && !mod("Tour").watched &&
+                  lower(leaf(mod("Tour").files[0].on_path)) == L"tour.luau" && mod_index(p, "A") < 0,
+              "3.8.0: a script with a helper plugin and another script: one mod, and a restart for its switch");
+        DeleteFileW((run8 + L"\\plugins\\TourHelper.asi").c_str());
+        fresh8();
+        check(mod("Tour").files.size() == 2 && mod("Tour").watched, "3.8.0: scripts alone: none needed");
+        for (const std::wstring& f : {mods8 + L"\\Tour\\modsettings.ini", run8 + L"\\scripts\\a.luau", run8 + L"\\scripts\\tour.luau"})
+            DeleteFileW(f.c_str());
+
+        // Drawn: no switch for the editor, its word in that place, and it counts
+        // as neither on nor off.
+        build8();
+        fresh8();
+        for (const bool start : {false, true}) {
+            std::vector<uint8_t> pixels(1920u * 1080u * 4u, 0);
+            PixelCanvas canvas(pixels.data(), 1920, 1080, 1920 * 4, true);
+            GdiText gdi;
+            Painter paint = cpu_painter(canvas, gdi, !start, start);
+            std::vector<std::string> drawn;
+            const auto plain_text = paint.text;
+            paint.text = [&drawn, plain_text](double x, double y, const std::string& s, float size, int32_t weight, Rgba c) {
+                drawn.push_back(s);
+                plain_text(x, y, s, size, weight, c);
+            };
+            const auto has8 = [&drawn](const std::string& s) { return std::find(drawn.begin(), drawn.end(), s) != drawn.end(); };
+            p.start = start;
+            p.mode = kList;
+            p.status.clear();
+            p.mod = mod_index(p, "Map Editor");
+            const PageLayout L = draw_page(paint, 1920, 1080, p, 0.0);
+            check(L.switches.size() == 4 && L.switches[0].w == 0.0 && L.switches[1].w > 0.0 && has8("Runs on its own") &&
+                      has8("Map Editor") && has8("v1.10.0") && has8("3 on  \xC2\xB7  0 off") && has8("Its own program") &&
+                      has8("Runs on its own, not in this game") && !has8("On / Off") && !has8("Not found"),
+                  start ? "3.8.0: drawn in the start menu's look: no switch, its word there, 3 on and 0 off"
+                        : "3.8.0: drawn in the pause menu's look: no switch, its word there, 3 on and 0 off");
+            const Box row = L.mod_rows[0], other = L.switches[1];
+            page_click(p, L, other.x + other.w / 2, row.y + row.h / 2, false, e8, 0.0);
+            check(!any_changes(p), "3.8.0: a click where the others have their switch turns nothing off");
+            if (p.mode == kWindow)
+                close_window(p, false);
+            check(wrap(paint, "The changes take effect the next time Map Editor starts.", 26, VISE_TEXT_WEIGHT_REGULAR, 945, 9)
+                              .size() == 1 &&
+                      wrap(paint, "The changes take effect the next time Map Editor starts.", 28, VISE_TEXT_WEIGHT_REGULAR, 820, 9)
+                              .size() == 1,
+                  "3.8.0: that sentence fits on a line");
+        }
+        // The page's own texts of the mods it knows fit where they stand.
+        {
+            std::vector<uint8_t> pixels(1920u * 1080u * 4u, 0);
+            PixelCanvas canvas(pixels.data(), 1920, 1080, 1920 * 4, true);
+            GdiText start_text, game_text;
+            const Painter looks[] = {cpu_painter(canvas, game_text, true, false), cpu_painter(canvas, start_text, false, true)};
+            for (const Known& k : kKnown) {
+                bool fit = true;
+                for (const Painter& paint : looks)
+                    fit = fit && wrap(paint, k.about, 33.5f, VISE_TEXT_WEIGHT_REGULAR, 676, 9).size() <= 3;
+                check(fit, ("3.8.0: what the page says of " + std::string(k.name) + " fits in its three lines").c_str());
+            }
+        }
+
+        // --- a mod whose keys are the game's own controls: any key will do (3.9.0) ---
+        {
+            std::string wrong;
+            const auto word_is = [&](uint32_t vk, const std::wstring& word) {
+                if (any_key(word) != vk || any_key(upper(word)) != vk || any_key_word(vk) != word)
+                    wrong += " " + utf8(word);
+            };
+            for (const AnyKey& k : kAnyKeys)
+                word_is(k.vk, k.word);
+            for (uint32_t i = 0; i < 26; ++i)
+                word_is('A' + i, std::wstring(1, static_cast<wchar_t>(L'A' + i)));
+            for (uint32_t i = 0; i < 10; ++i) {
+                word_is('0' + i, std::to_wstring(i));
+                word_is(VK_NUMPAD0 + i, L"Num" + std::to_wstring(i));
+            }
+            for (uint32_t i = 1; i <= 24; ++i)
+                word_is(VK_F1 + i - 1, L"F" + std::to_wstring(i));
+            check(wrong.empty(), ("3.9.0: keys=all: each key has its word, read back as that key (" + wrong + ")").c_str());
+            const std::pair<const wchar_t*, uint32_t> also_read[] = {
+                {L"caps lock", VK_CAPITAL}, {L"CAPS_LOCK", VK_CAPITAL}, {L" Page Up ", VK_PRIOR}, {L"pgdn", VK_NEXT},
+                {L"numpad7", VK_NUMPAD7},   {L"Num 7", VK_NUMPAD7},     {L"wheel down", kWheelDown}, {L"LMB", VK_LBUTTON},
+                {L"mouse 4", VK_XBUTTON1},  {L"mb5", VK_XBUTTON2},      {L"Escape", VK_ESCAPE},   {L"return", VK_RETURN},
+                {L"Left Shift", VK_LSHIFT}, {L"control", VK_CONTROL},   {L"del", VK_DELETE},      {L"<", VK_OEM_102}};
+            for (const auto& [word, vk] : also_read)
+                wrong += any_key(word) == vk ? "" : " " + utf8(word);
+            check(wrong.empty(), ("3.9.0: ... written another way too (" + wrong + ")").c_str());
+            for (const wchar_t* none : {L"", L" ", L"none", L"None", L"unbound", L"off"})
+                wrong += !any_key(none) && says_no_key(none) ? "" : " \"" + utf8(none) + "\"";
+            for (const wchar_t* no_word : {L"Mouse6", L"Ctrl+A", L"F25", L"66", L"0x4A", L"wheel"})
+                wrong += !any_key(no_word) && !says_no_key(no_word) ? "" : " " + utf8(no_word);
+            check(wrong.empty() && any_key_word(VK_LWIN).empty() && any_key_word(0).empty(),
+                  ("3.9.0: ... no key, and words that are none (" + wrong + ")").c_str());
+            check(same_any_key(VK_SHIFT, VK_LSHIFT) && same_any_key(VK_RSHIFT, VK_SHIFT) && !same_any_key(VK_LSHIFT, VK_RSHIFT) &&
+                      !same_any_key('7', VK_NUMPAD7) && same_any_key(kWheelUp, kWheelUp) && !same_any_key(0, 0),
+                  "3.9.0: Shift is its left and its right one, 7 is not Num 7");
+            check(is_extended(VK_HOME) && is_extended(VK_UP) && is_extended(VK_DELETE) && is_extended(VK_NEXT) && !is_extended(VK_NUMPAD7) &&
+                      !is_extended(VK_ESCAPE) && !is_extended(VK_RETURN) && !is_extended('P') && !is_extended(VK_SPACE) && !is_extended(VK_SNAPSHOT),
+                  "3.9.0: the keys that Windows wants marked as pressed by a program");
+            check(any_key_cap(VK_LBUTTON, e8.layouts) == "Left Mouse" && any_key_cap(kWheelUp, e8.layouts) == "Wheel Up" &&
+                      any_key_cap(VK_CAPITAL, e8.layouts) == "Caps Lock" && any_key_cap(VK_ADD, e8.layouts) == "Num +" &&
+                      any_key_cap(VK_OEM_COMMA, e8.layouts) == "Comma" && any_key_cap(VK_OEM_PERIOD, e8.layouts) == "Period" &&
+                      any_key_cap(VK_LSHIFT, e8.layouts) == "Left Shift" && any_key_cap(VK_SHIFT, e8.layouts) == "Shift" &&
+                      any_key_cap(VK_OEM_3, e8.layouts) == key_cap(VK_OEM_3, e8.layouts),
+                  "3.9.0: how the page names them");
+        }
+        {
+            const std::wstring own = mods8 + L"\\OwnControls", own_ini = own + L"\\OwnControls.ini";
+            const std::string own_mod =
+                "[mod]\r\nname=Own Controls\r\nabout=Your own keys.\r\nfile=OwnControls.ini\r\nlive=1\r\nkeys=all\r\nkeys_shared=1\r\n"
+                "keys_refused=F13, F14\r\nkeys_needed=stop_2\r\n"
+                "menu_keys=A yes yes_2, B no no_2, X more more_2, Y extra, Menu stop stop_2\r\nesc_back=esc_leaves\r\n\r\n";
+            const auto key9 = [](const char* id, const char* name, const char* key) {
+                return std::string("[key]\r\nid=") + id + "\r\nname=" + name + "\r\ndefault=" + key + "\r\n\r\n";
+            };
+            const std::string own_info =
+                own_mod + key9("walk", "Walk forward", "W") + key9("run", "Run", "Shift") + key9("hit", "Hit", "Mouse1") +
+                key9("next_tool", "Next tool", "WheelDown") + key9("wave", "Wave", "") + key9("yes", "Yes", "Shift") +
+                key9("yes_2", "Yes (second key)", "Enter") + key9("no", "No", "R") + key9("no_2", "No (second key)", "Backspace") +
+                key9("more", "More", "Space") + key9("more_2", "More (second key)", "X") + key9("extra", "Extra", "F") +
+                key9("stop", "Stop", "Esc") + key9("stop_2", "Stop (second key)", "P");
+            const std::string own_text =
+                "; Your keys.\r\n\r\n[On foot]\r\nwalk=W\r\nrun=Shift\r\nhit=Mouse1\r\nnext_tool=wheel down\r\nwave=none\r\n\r\n"
+                "[Menus]\r\nyes=Shift\r\nyes_2=Enter\r\nno=R\r\nno_2=Backspace\r\nmore=Space\r\nmore_2=X\r\nextra=F\r\n"
+                "stop=Esc\r\nstop_2=P\r\n; Esc goes back: 1 = yes, 0 = no\r\nesc_leaves=0\r\n\r\n[Other]\r\n"
+                "; How fast: 0.10 to 10.00\r\npace=1.43\r\n";
+            CreateDirectoryW(own.c_str(), nullptr);
+            write_file(mods8 + L"\\OwnControls.dll", "MZ own controls");
+            write_file(own + L"\\modsettings.ini", own_info);
+            write_file(own_ini, own_text);
+            const auto vise_before = e8.vise_keys;
+            e8.vise_keys = {{VK_F4, "opens VISE's menu"}};
+            double t9 = 100.0;
+            const auto fresh9 = [&] {   // the page anew; its mod keeps the keys from the game while it waits for one
+                fresh8();
+                p.keeps_keys = true;
+                p.mod = mod_index(p, "Own Controls");
+                open_window(p);
+            };
+            const auto row9 = [&](const wchar_t* id) -> const Row& {
+                const ModRow& m = mod("Own Controls");
+                return m.rows[static_cast<std::size_t>(row_index(m, id))];
+            };
+            const auto text9 = [&](const wchar_t* id) { return row9(id).text; };
+            const auto begin9 = [&](const wchar_t* id) {   // the page waits for a key for that setting
+                t9 += 10.0;
+                p.capture = p.on_buttons = false;
+                p.row = row_index(mod("Own Controls"), id);
+                page_act(p, kAccept, e8, t9);
+                return p.capture;
+            };
+            const auto press9 = [&](const wchar_t* id, uint32_t vk, int act = -1) {   // True: taken
+                begin9(id);
+                wait_key(p, vk, 0, true, false, act, e8, t9);
+                if (p.capture && is_modifier(vk))
+                    wait_key(p, vk, 0, false, false, act, e8, t9);
+                const bool taken = !p.capture;
+                p.capture = false;
+                return taken;
+            };
+            fresh9();
+            check(mod("Own Controls").kind == kVodkaMod && mod("Own Controls").running &&
+                      list_of(mod("Own Controls")) ==
+                          "On foot#|Walk forward=W|Run=Shift|Hit=Left Mouse|Next tool=Wheel Down|Wave=None|Menus#|Yes=Shift|"
+                          "Yes (second key)=Enter|No=R|No (second key)=Backspace|More=Space|More (second key)=X|Extra=F|Stop=Esc|"
+                          "Stop (second key)=P|Esc leaves=Off|Other#|Pace=1.43|Restore default keys",
+                  ("3.9.0: keys=all: its settings, any key by its name (" + list_of(mod("Own Controls")) + ")").c_str());
+            check(row_words(mod("Own Controls"), row9(L"hit")).find("Default: Left Mouse.") != std::string::npos &&
+                      row9(L"wave").default_known && row9(L"wave").default_text == L"none",
+                  ("3.9.0: their defaults, none too (" + row_words(mod("Own Controls"), row9(L"hit")) + ")").c_str());
+
+            // Every key can be picked, and is written by its word.
+            check(begin9(L"walk") && p.status == "Press a key or a mouse button for Walk forward, or turn the wheel. Esc cancels; "
+                                                 "hold it to pick Esc.",
+                  ("3.9.0: what the page asks for (" + p.status + ")").c_str());
+            std::string wrong;
+            for (const int vk : {VK_TAB, VK_RETURN, VK_BACK, VK_CAPITAL, VK_DELETE, VK_INSERT, VK_LEFT, VK_PRIOR, VK_F4, VK_F5,
+                                 VK_F8, VK_F10, VK_ADD, VK_OEM_4, VK_OEM_6, VK_OEM_102, VK_OEM_COMMA, VK_PAUSE, VK_LSHIFT,
+                                 VK_RCONTROL, VK_MENU, VK_SPACE, int{'7'}, VK_NUMPAD7, int{'Q'}}) {
+                const uint32_t key = static_cast<uint32_t>(vk);
+                if (!press9(L"walk", key) || text9(L"walk") != any_key_word(plain_vk(key)))
+                    wrong += " " + any_key_cap(key, e8.layouts);
+            }
+            check(wrong.empty(), ("3.9.0: any key can be picked: Tab, Enter, Backspace, F5 to F10, Shift by itself (" + wrong + ")").c_str());
+            check(press9(L"walk", VK_SHIFT) && p.status == "Walk forward is now Shift. Run and Yes use it too." &&
+                      press9(L"more", VK_SHIFT) && p.status == "More is now Shift. Yes, Walk forward and 1 more use it too." &&
+                      text9(L"run") == L"Shift",
+                  ("3.9.0: what has it too, those under the same heading first (" + p.status + ")").c_str());
+            check(press9(L"walk", VK_F7) && p.status == "Walk forward is now F7. VODKA uses it too." && press9(L"walk", VK_F4) &&
+                      p.status == "Walk forward is now F4. It opens VISE's menu too." && press9(L"walk", VK_F11) &&
+                      p.status == "Walk forward is now F11. Map Trips uses it too (Travel menu).",
+                  ("3.9.0: VODKA's, VISE's and another mod's keys: said, not refused (" + p.status + ")").c_str());
+            check(!press9(L"walk", VK_F13) && p.status == "Own Controls can't use F13 for Walk forward. Pick another key." &&
+                      !press9(L"walk", VK_LWIN) && p.status == "Windows can't be a key here. Pick another key." &&
+                      text9(L"walk") == L"F11",
+                  ("3.9.0: keys_refused= counts; a key without a word (" + p.status + ")").c_str());
+            press9(L"walk", 'W');
+            e8.controls = read_controls("[Controller]\r\nHeadlights = H\r\n");
+            check(press9(L"walk", 'H') && p.status == "Walk forward is now H.",
+                  ("3.9.0: no word of what VODKA makes of a key (" + p.status + ")").c_str());
+            e8.controls.clear();
+
+            // Held keys, and keys let go, are none; AltGr is Alt, not the Ctrl Windows sends before it.
+            begin9(L"walk");
+            wait_key(p, 'K', 0, false, false, -1, e8, t9);
+            wait_key(p, 'K', 0, true, true, -1, e8, t9);
+            check(p.capture && text9(L"walk") == L"H", "3.9.0: a key held since before, or let go: not taken");
+            bool alt_gr = true;
+            e8.alt_gr = [&alt_gr] { return alt_gr; };
+            wait_key(p, VK_CONTROL, VISE_KEY_MOD_CTRL, true, false, -1, e8, t9);
+            const bool waits_on = p.capture;
+            wait_key(p, VK_MENU, VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT, true, false, -1, e8, t9);
+            wait_key(p, VK_CONTROL, VISE_KEY_MOD_ALT, false, false, -1, e8, t9);
+            const bool alt_held = p.capture;
+            wait_key(p, VK_MENU, 0, false, false, -1, e8, t9);
+            check(waits_on && alt_held && !p.capture && text9(L"walk") == L"Alt", "3.9.0: AltGr: Alt");
+            alt_gr = false;
+            check(press9(L"walk", VK_CONTROL) && text9(L"walk") == L"Ctrl", "3.9.0: and Ctrl is Ctrl");
+            e8.alt_gr = nullptr;
+
+            // Shift, Ctrl and Alt once they are let go: Alt+Tab gives no key, nor the click that comes back.
+            begin9(L"walk");
+            wait_key(p, VK_SHIFT, 0, false, false, -1, e8, t9);   // (it opened the wait: let go now)
+            const bool opened_it = p.capture;
+            wait_key(p, VK_SHIFT, VISE_KEY_MOD_SHIFT, true, false, -1, e8, t9);
+            wait_key(p, VK_SHIFT, VISE_KEY_MOD_SHIFT, true, true, -1, e8, t9);
+            const bool held_down = p.capture;
+            wait_key(p, 'K', VISE_KEY_MOD_SHIFT, true, false, -1, e8, t9);
+            check(opened_it && held_down && !p.capture && text9(L"walk") == L"K", "3.9.0: Shift held, then K: K");
+            begin9(L"walk");
+            wait_key(p, VK_CONTROL, VISE_KEY_MOD_CTRL, true, false, -1, e8, t9);
+            wait_key(p, VK_F13, VISE_KEY_MOD_CTRL, true, false, -1, e8, t9);   // (it can't be one)
+            wait_key(p, VK_CONTROL, 0, false, false, -1, e8, t9);
+            check(p.capture && text9(L"walk") == L"K", "3.9.0: ... with another key between it isn't one");
+            begin9(L"walk");
+            wait_in_front(p, false, e8, t9);
+            const bool never_there = p.capture;   // (a window that never was in front: a test's)
+            wait_in_front(p, true, e8, t9);
+            wait_key(p, VK_MENU, VISE_KEY_MOD_ALT, true, false, -1, e8, t9);
+            wait_in_front(p, true, e8, t9);
+            const bool with_alt = p.capture;
+            wait_in_front(p, false, e8, t9);
+            check(never_there && with_alt && !p.capture && text9(L"walk") == L"K" && p.status == "Walk forward stays K." && !p.close,
+                  ("3.9.0: Alt+Tab: the wait is over, the key stays (" + p.status + ")").c_str());
+            begin9(L"walk");
+            wait_in_front(p, false, e8, t9);
+            check(p.capture, "3.9.0: ... and the next wait begins anew");
+            press9(L"walk", VK_CONTROL);
+
+            // Esc: let go at once it cancels, held it is the key.
+            begin9(L"walk");
+            wait_key(p, VK_ESCAPE, 0, false, false, kClose, e8, t9);
+            const bool not_yet = p.capture;   // (held since before the wait: let go now)
+            wait_key(p, VK_ESCAPE, 0, true, false, kClose, e8, t9);
+            wait_key(p, VK_ESCAPE, 0, true, true, kClose, e8, t9 + 0.5);
+            const bool still = p.capture && !p.close;
+            wait_key(p, VK_ESCAPE, 0, false, false, kClose, e8, t9 + 0.55);
+            check(not_yet && still && !p.capture && !p.close && p.status == "Walk forward stays Ctrl.",
+                  ("3.9.0: a short press of Esc cancels, the page stays (" + p.status + ")").c_str());
+            begin9(L"walk");
+            wait_key(p, VK_ESCAPE, 0, true, false, kClose, e8, t9);
+            wait_key(p, VK_ESCAPE, 0, true, true, kClose, e8, t9 + 0.3);
+            const bool held_on = p.capture;
+            wait_key(p, VK_ESCAPE, 0, true, true, kClose, e8, t9 + 0.63);
+            check(held_on && !p.capture && text9(L"walk") == L"Esc" && p.status == "Walk forward is now Esc. Stop uses it too.",
+                  ("3.9.0: Esc held is the new key (" + p.status + ")").c_str());
+            press9(L"walk", 'W');
+            begin9(L"walk");
+            wait_key(p, VK_ESCAPE, 0, true, false, kClose, e8, t9);
+            wait_key(p, VK_ESCAPE, 0, false, false, kClose, e8, t9 + 0.9);
+            check(!p.capture && text9(L"walk") == L"Esc", "3.9.0: also without its repeats");
+            check(press9(L"walk", 'P', kClose) && text9(L"walk") == L"P" && !p.close && press9(L"walk", VK_BACK, kBack) &&
+                      text9(L"walk") == L"Backspace" && press9(L"walk", VK_DELETE, kClear) && text9(L"walk") == L"Delete",
+                  "3.9.0: the keys of the page itself are keys too: P (Menu), Backspace, Delete");
+            // ... where the game takes the keys all the same (VODKA's keyboard mode), Menu closes everything, Backspace cancels.
+            p.keeps_keys = false;
+            p.back_key = "Backspace";
+            check(begin9(L"walk") && p.status.find("or turn the wheel. Backspace cancels.") != std::string::npos &&
+                      press9(L"walk", VK_BACK, kBack) && text9(L"walk") == L"Delete" && p.status == "Walk forward stays Del." &&
+                      press9(L"walk", 'R', kBack) && text9(L"walk") == L"R",
+                  ("3.9.0: with VODKA's own keys: Backspace cancels, R is a key (" + p.status + ")").c_str());
+            begin9(L"walk");
+            wait_key(p, VK_ESCAPE, 0, true, false, kClose, e8, t9);
+            check(p.close, "3.9.0: ... and Esc closes the page with the pause menu");
+
+            // The mouse.
+            fresh9();
+            std::vector<uint8_t> pixels(1920u * 1080u * 4u, 0);
+            PixelCanvas canvas(pixels.data(), 1920, 1080, 1920 * 4, true);
+            GdiText gdi;
+            Painter paint = cpu_painter(canvas, gdi, false, true);
+            std::vector<std::string> drawn;
+            std::vector<std::pair<Box, std::string>> placed;   // (where each begins)
+            const auto plain_text = paint.text;
+            paint.text = [&drawn, &placed, plain_text](double x, double y, const std::string& s, float size, int32_t weight, Rgba c) {
+                drawn.push_back(s);
+                placed.push_back({Box{x, y, 1.0, 1.0}, s});
+                plain_text(x, y, s, size, weight, c);
+            };
+            const auto has9 = [&drawn](const std::string& s) { return std::find(drawn.begin(), drawn.end(), s) != drawn.end(); };
+            const auto draw9 = [&] {
+                drawn.clear();
+                placed.clear();
+                return draw_page(paint, 1920, 1080, p, t9);
+            };
+            const auto hints9 = [&](const PageLayout& at) {   // the hints at the foot, left to right: "Esc=Cancel"
+                std::string all;
+                for (const auto& [b, act] : at.hint_boxes) {
+                    std::vector<std::pair<double, std::string>> in;
+                    for (const auto& [where, text] : placed) {
+                        if (where.x >= b.x && where.x < b.x + b.w && where.y >= b.y - 30.0 && where.y < b.y + b.h + 30.0)
+                            in.emplace_back(where.x, text);
+                    }
+                    std::sort(in.begin(), in.end());
+                    for (std::size_t i = 0; i < in.size(); ++i)
+                        all += (i ? "=" : all.empty() ? "" : "|") + in[i].second;
+                }
+                return all;
+            };
+            const auto click9 = [&](const PageLayout& L, const Box& b, bool right, double after) {
+                page_click(p, L, b.x + b.w / 2, b.y + b.h / 2, right, e8, t9 + after);
+            };
+            p.row = row_index(mod("Own Controls"), L"run");
+            PageLayout L = draw9();
+            check(has9("Del") && has9("No key") && has9("Default") && !has9("PgUp / PgDn"),
+                  "3.9.0: the hints on such a key: Default, and Del: No key");
+            const Box run_row = L.rows[static_cast<std::size_t>(p.row - L.row_first)];
+            t9 += 10.0;
+            click9(L, run_row, false, 0.0);
+            const bool waits = p.capture;
+            L = draw9();
+            const std::string esc_hint = hints9(L);
+            click9(L, run_row, false, 0.2);
+            const bool double_click = p.capture;
+            click9(L, run_row, false, 0.6);
+            check(waits && esc_hint == "Esc=Cancel" && double_click && !p.capture && text9(L"run") == L"Mouse1" &&
+                      p.status == "Run is now Left Mouse. Hit uses it too.",
+                  ("3.9.0: a click on a key, then another: the left button; a double click isn't (" + p.status + " | " + esc_hint + ")").c_str());
+            begin9(L"run");
+            click9(L, run_row, true, 0.0);
+            const bool right_one = !p.capture && text9(L"run") == L"Mouse2" && p.mode == kWindow;
+            p.mouse_swapped = true;
+            begin9(L"run");
+            click9(L, run_row, true, 0.0);
+            const bool swapped = !p.capture && text9(L"run") == L"Mouse1";
+            p.mouse_swapped = false;
+            check(right_one && swapped, "3.9.0: the right button is a key, not Back; swapped, as it is on the mouse");
+            begin9(L"run");
+            wait_mouse(p, VK_MBUTTON, e8, t9);
+            const bool middle = text9(L"run") == L"Mouse3" && !p.capture;
+            begin9(L"run");
+            wait_mouse(p, VK_XBUTTON2, e8, t9);
+            check(middle && text9(L"run") == L"Mouse5" && !p.capture && p.status == "Run is now Mouse 5.", "3.9.0: the wheel's and the side buttons");
+            p.wheel_at = t9 + 10.0 - 0.1;   // the wheel turned the list a moment before
+            begin9(L"run");
+            wait_mouse(p, kWheelUp, e8, t9);
+            wait_mouse(p, kWheelUp, e8, t9 + 0.2);
+            const bool turning = p.capture;
+            wait_mouse(p, kWheelUp, e8, t9 + 0.6);
+            check(turning && !p.capture && text9(L"run") == L"WheelUp", "3.9.0: a turn of the wheel, once it stood still");
+            check(!wheel_moves(p, t9 + 0.7) && !wheel_moves(p, t9 + 0.95) && wheel_moves(p, t9 + 1.3) && wheel_moves(p, t9 + 1.35),
+                  "3.9.0: ... the rest of that turn moves nothing");
+            begin9(L"run");
+            L = draw9();
+            click9(L, L.hint_boxes.at(0).first, false, 1.0);
+            check(!p.capture && text9(L"run") == L"WheelUp" && p.status == "Run stays Wheel Up.", "3.9.0: a click on Cancel at the foot cancels");
+            page_wheel(p, L, -1, false, 0.0, 0.0);
+            wait_mouse(p, kWheelDown, e8, t9 + 5.0);
+            check(text9(L"run") == L"WheelUp", "3.9.0: the mouse sets nothing while the page doesn't wait");
+
+            // Delete takes a key away; Space gives the default back; all of them.
+            p.row = row_index(mod("Own Controls"), L"run");
+            page_act(p, kClear, e8, t9);
+            const std::string gone = p.status;
+            const bool none_now = text9(L"run") == L"none" && shown(row9(L"run"), e8.layouts) == "None";
+            draw9();
+            const bool no_hint = !has9("Del");
+            page_act(p, kClear, e8, t9);
+            check(none_now && gone == "Run has no key now." && no_hint && p.status == "Run has no key already.",
+                  ("3.9.0: Delete: the key goes (" + gone + " | " + p.status + ")").c_str());
+            p.row = row_index(mod("Own Controls"), L"stop_2");
+            page_act(p, kClear, e8, t9);
+            check(text9(L"stop_2") == L"P" && p.status == "Stop (second key) can't be without a key.", "3.9.0: not one that keys_needed= names");
+            p.row = row_index(mod("Own Controls"), L"run");
+            page_act(p, kExtra, e8, t9);
+            press9(L"wave", VK_TAB);
+            const std::string tab_now = p.status;
+            page_act(p, kExtra, e8, t9);
+            check(text9(L"run") == L"Shift" && tab_now == "Wave is now Tab." && text9(L"wave") == L"none" &&
+                      p.status == "Wave is back to its default: no key.",
+                  ("3.9.0: Default gives a key back, or none (" + p.status + ")").c_str());
+            press9(L"walk", VK_UP);
+            press9(L"hit", 'G');
+            press9(L"wave", 'J');
+            std::string all_back = own_text;   // each in its own word, as the mod's default= has it
+            all_back.replace(all_back.find("wheel down"), 10, "WheelDown");
+            check(restored("Own Controls") == all_back, "3.9.0: Restore default keys: all as they were");
+            press9(L"walk", 'T');
+            close_window(p, true);
+            leave(p);
+            press_leave(p, kLeaveOk, e8);
+            {
+                std::string want = all_back;
+                want.replace(want.find("walk=W"), 6, "walk=T");
+                check(p.close && file_text(own_ini) == want, "3.9.0: saved: the words in the file, nothing else");
+            }
+            write_file(own_ini, "[On foot]\r\nwalk=Banana\r\nrun=leftshift\r\n");
+            fresh9();
+            check(shown(row9(L"walk"), e8.layouts) == "Banana" && shown(row9(L"run"), e8.layouts) == "Left Shift" &&
+                      press9(L"run", VK_SHIFT) && p.status.rfind("Run is now Shift.", 0) == 0 && text9(L"run") == L"Shift" &&
+                      press9(L"run", VK_SHIFT) && p.status == "Run is Shift already." &&
+                      shown(row9(L"stop"), e8.layouts) == "Esc",
+                  ("3.9.0: a word that is no key stands as it is; a setting without a line has its default (" + p.status + ")").c_str());
+            write_file(own_ini, "run=RShift\r\n");
+            fresh9();
+            p.row = row_index(mod("Own Controls"), L"run");
+            page_act(p, kExtra, e8, t9);
+            check(text9(L"run") == L"Shift" && p.status.rfind("Run is now Shift.", 0) == 0, ("3.9.0: Default widens it too (" + p.status + ")").c_str());
+            write_file(own_ini, own_text);
+
+            // Other mods' keys as before; but P (Menu) is one where the game gets none meanwhile, and Esc cancels.
+            fresh9();
+            close_window(p, false);
+            p.mod = mod_index(p, "Map Trips");
+            open_window(p);
+            const auto trip = [&](uint32_t vk, int act) {
+                t9 += 10.0;
+                p.capture = false;
+                p.row = row_index(mod("Map Trips"), L"lost_key");
+                page_act(p, kAccept, e8, t9);
+                wait_key(p, vk, 0, true, false, act, e8, t9);
+                const std::string out = p.capture ? "waits" : p.close ? "closed" : shown(mod("Map Trips").rows[static_cast<std::size_t>(p.row)], e8.layouts);
+                return out;
+            };
+            check(trip('P', kClose) == "P" && trip(VK_ESCAPE, kClose) == "P" && trip(VK_BACK, kBack) == "P" && trip('R', kBack) == "R" &&
+                      trip(VK_TAB, -1) == "waits" && trip(VK_F9, -1) == "waits",
+                  "3.9.0: a mod with keys by name: P can be one, Esc and Backspace cancel, Tab and F9 are none, as ever");
+            t9 += 10.0;
+            p.capture = false;
+            p.back_key = "R";
+            page_act(p, kAccept, e8, t9);
+            L = draw9();
+            check(p.status.find(" for ") != std::string::npos && p.status.find(". Esc cancels.") != std::string::npos && hints9(L) == "Esc=Cancel",
+                  ("3.9.0: ... it says Esc then, not R, which can be the key (" + p.status + " | " + hints9(L) + ")").c_str());
+            p.back_key = "Backspace";
+            click9(L, L.info_tab, false, 1.0);
+            wait_mouse(p, VK_MBUTTON, e8, t9 + 1.0);
+            wait_mouse(p, kWheelUp, e8, t9 + 1.0);
+            check(p.capture && p.mode == kWindow, "3.9.0: ... and the mouse is none there");
+            click9(L, L.info_tab, true, 1.0);
+            check(!p.capture && p.mode == kWindow, "3.9.0: its right button cancels, as ever");
+            p.keeps_keys = false;
+            check(trip('P', kClose) == "closed", "3.9.0: where the game gets the keys, Menu closes the page");
+            page_act(p, kClear, e8, t9);
+            check(!can_clear(mod("Map Trips").rows[static_cast<std::size_t>(p.row)]) && p.status.empty(),
+                  "3.9.0: Delete does nothing to a key kept by name");
+
+            // PgUp and PgDn: from heading to heading.
+            fresh9();
+            const auto at_row = [&] { return mod("Own Controls").rows[static_cast<std::size_t>(p.row)].label; };
+            std::string way = at_row();
+            for (const Act act : {kPartDown, kPartDown, kPartDown, kPartDown, kPartUp, kPartUp, kDown, kPartUp, kPartUp, kPartUp}) {
+                page_act(p, act, e8, t9);
+                way += "|" + at_row();
+            }
+            const std::string end9 = mod("Own Controls").rows.back().label;   // (Undo changes, once something was saved)
+            check(way == "Walk forward|Yes|Pace|" + end9 + "|" + end9 + "|Pace|Yes|Yes (second key)|Yes|Walk forward|Walk forward",
+                  ("3.9.0: PgDn and PgUp: the first setting under the next heading, or the one before (" + way + ")").c_str());
+            page_act(p, kPartDown, e8, t9);
+            L = draw9();
+            check(L.row_first == row_index(mod("Own Controls"), L"yes") - 1 && repeats(p, kPartDown) && !repeats(p, kClear),
+                  "3.9.0: the heading is the first in sight");
+            p.on_buttons = true;
+            page_act(p, kPartUp, e8, t9);
+            check(!p.on_buttons, "3.9.0: PgUp leaves Ok and Cancel");
+
+            // A hundred keys: the hint for it, and the wheel goes three rows a notch.
+            std::string many_info = own_mod, many_text;
+            for (int i = 0; i < 100; ++i) {
+                const std::string id = "act_" + std::to_string(i);
+                many_info += key9(id.c_str(), ("Act " + std::to_string(i)).c_str(), "K");
+                many_text += (i % 25 == 0 ? "[Part " + std::to_string(i / 25) + "]\r\n" : std::string()) + id + "=K\r\n";
+            }
+            write_file(own + L"\\modsettings.ini", many_info);
+            write_file(own_ini, many_text);
+            fresh9();
+            L = draw9();
+            const bool many_hint = has9("PgUp / PgDn") && has9("Heading") && L.row_bar.count == static_cast<int>(mod("Own Controls").rows.size());
+            bool apart = true;
+            for (std::size_t i = 1; i < L.hint_boxes.size(); ++i)
+                apart = apart && L.hint_boxes[i - 1].first.x + L.hint_boxes[i - 1].first.w <= L.hint_boxes[i].first.x + 1.0;
+            page_wheel(p, L, -1, false, 0.0, 0.0);
+            check(many_hint && apart && L.hint_boxes.size() == 6 && L.hint_boxes[0].first.x > 0.0 && p.row_top == 3,
+                  ("3.9.0: a hundred keys: PgUp / PgDn at the foot, three rows a notch (" + std::to_string(L.hint_boxes.size()) + " hints, first at " +
+                   std::to_string(L.hint_boxes.empty() ? 0.0 : L.hint_boxes[0].first.x) + ")")
+                      .c_str());
+            check(press9(L"act_3", 'K') && p.status == "Act 3 is K already." && press9(L"act_3", 'L') && press9(L"act_3", 'K') &&
+                      p.status == "Act 3 is now K. Act 0, Act 1 and 97 more use it too.",
+                  ("3.9.0: ... and what has it too stays short (" + p.status + ")").c_str());
+            write_file(own + L"\\modsettings.ini", own_info);
+            write_file(own_ini, own_text);
+
+            // Numbers that the page only takes for codes: Delete leaves such a key alone, unless the mod's notes say keys=codes.
+            const auto numbers = [&](const char* how) {
+                write_file(own + L"\\modsettings.ini", std::string("[mod]\r\nname=Own Controls\r\nfile=OwnControls.ini\r\n") + how +
+                                                           "\r\n[key]\r\nid=key_open\r\nname=Open\r\ndefault=66\r\n");
+                write_file(own_ini, "key_open=66\r\nkey_shut=112\r\n");
+                fresh9();
+                p.row = row_index(mod("Own Controls"), L"key_open");
+                p.status.clear();
+                const bool by_code = row9(L"key_open").style.codes && row9(L"key_open").vk == 'B';
+                const std::string can = can_clear(row9(L"key_open")) ? "can " : "can't ";
+                page_act(p, kClear, e8, t9);
+                return (by_code ? "" : "no code ") + can + utf8(text9(L"key_open")) + " " + p.status;
+            };
+            const std::string guessed = numbers(""), told = numbers("keys=codes");
+            check(guessed == "can't 66 " && told == "can 0 Open has no key now.",
+                  ("3.9.0: Delete and number codes: only where the notes say so (" + guessed + " | " + told + ")").c_str());
+            write_file(own + L"\\modsettings.ini", own_info);
+            write_file(own_ini, own_text);
+
+            // The menus' keys, of the mod that has the game's keys in VODKA's place.
+            const auto of_mod = [&](const std::string& text, bool running = true) {
+                write_file(own_ini, text);
+                return mod_controls(mods8, e8, [running](const std::wstring& name) { return running && name == L"OwnControls"; });
+            };
+            const auto acts = [](const ModControls& c, bool start) {
+                const auto keys = start ? start_keys(c.controls) : menu_keys(c.controls);
+                std::string out;
+                for (const uint32_t vk : {static_cast<uint32_t>(VK_SHIFT), static_cast<uint32_t>(VK_RETURN), static_cast<uint32_t>('R'),
+                                          static_cast<uint32_t>(VK_BACK), static_cast<uint32_t>(VK_SPACE), static_cast<uint32_t>('X'),
+                                          static_cast<uint32_t>('F'), static_cast<uint32_t>(VK_ESCAPE), static_cast<uint32_t>('P'),
+                                          static_cast<uint32_t>(VK_DELETE), static_cast<uint32_t>(VK_NEXT), static_cast<uint32_t>('G')}) {
+                    const auto k = std::find_if(keys.begin(), keys.end(), [vk](const auto& key) { return key.first == vk; });
+                    out += k == keys.end() ? "-" : std::to_string(static_cast<int>(k->second)) + (static_cast<int>(k->second) > 9 ? "." : "");
+                }
+                return out;
+            };
+            // (kAccept 4, kBack 5, kExtra 6, kAlt 7, kClose 8, kClear 9, kPartDown 11)
+            const ModControls its_keys = of_mod(own_text);
+            check(its_keys.mod == "Own Controls" && acts(its_keys, false) == "445566788911.-" && acts(its_keys, true) == "445566755911.-" &&
+                      vodka_menu_key(its_keys.controls) == VK_ESCAPE,
+                  ("3.9.0: menu_keys=: the page answers that mod's keys (" + acts(its_keys, false) + ", " + acts(its_keys, true) + ")").c_str());
+            const auto changed9 = [&](std::initializer_list<std::pair<const char*, const char*>> lines) {
+                std::string text = own_text;
+                for (const auto& [from, to] : lines)
+                    text.replace(text.find(std::string("\n") + from) + 1, std::strlen(from), to);
+                return text;
+            };
+            const ModControls leaves = of_mod(changed9({{"esc_leaves=0", "esc_leaves=1"}}));
+            check(acts(leaves, false) == "445566758911.-" && vodka_menu_key(leaves.controls) == 'P',
+                  ("3.9.0: esc_back=: Esc goes back, P is Menu (" + acts(leaves, false) + ")").c_str());
+            const ModControls no_menu = of_mod(changed9({{"stop=Esc", "stop=none"}, {"stop_2=P", "stop_2=none"}}));
+            check(acts(no_menu, false) == "44556678-911.-",
+                  ("3.9.0: no key for Menu: Esc is (" + acts(no_menu, false) + ")").c_str());
+            const ModControls by_mouse = of_mod(changed9({{"stop=Esc", "stop=Mouse4"}, {"stop_2=P", "stop_2=none"}, {"yes=Shift", "yes=G"},
+                                                          {"yes_2=Enter", "yes_2=none"}, {"no_2=Backspace", "no_2=Enter"}}));
+            check(acts(by_mouse, false) == "-5556675-911.4" && vodka_menu_key(by_mouse.controls) == 0,
+                  ("3.9.0: Menu on the mouse: no key to press for it (" + acts(by_mouse, false) + ")").c_str());
+            Page named;
+            named.layouts = e8.layouts;
+            name_keys(named, menu_keys(by_mouse.controls));
+            check(named.accept_key == "G" && named.back_key == "Esc" && named.extra_key == "Space" && named.alt_key == "F",
+                  ("3.9.0: the hints name those keys (" + named.accept_key + ", " + named.back_key + ")").c_str());
+            name_keys(named, menu_keys(its_keys.controls));
+            check(named.accept_key == "Enter" && named.back_key == "Backspace" && named.extra_key == "Space",
+                  "3.9.0: Enter, Backspace and Space where they do it");
+            check(back_key_name({{'R', kBack}, {VK_ESCAPE, kClose}}) == "R" && back_key_name({{VK_ESCAPE, kClose}}) == "Right Mouse",
+                  "3.9.0: Back by another key, or the mouse alone");
+            check(of_mod(own_text, false).mod.empty() && of_mod(own_text, false).controls.empty(), "3.9.0: a mod that doesn't run has no say");
+            check(acts(of_mod(changed9({{"stop=Esc", "stop=Banana"}, {"yes=Shift", "yes=whatever"}, {"esc_leaves=0", "esc_leaves=maybe"}})), false) ==
+                      "445566788911.-",
+                  "3.9.0: a word that is no key there: its default, as the mod goes by; esc_back= only by 1, on, yes or true");
+            check(vodka_menu_key(of_mod(changed9({{"stop_2=P", "stop_2=none"}, {"esc_leaves=0", "esc_leaves=Yes"}})).controls) == 0,
+                  "3.9.0: Esc goes back and is the only one for Menu: no key to press for it");
+            DeleteFileW(own_ini.c_str());
+            check(acts(mod_controls(mods8, e8, [](const std::wstring&) { return true; }), false) == "445566788911.-",
+                  "3.9.0: without its settings file: its defaults");
+            write_file(own_ini, own_text);
+            Env with_mod = e8;
+            with_mod.controls = read_controls("[Controller]\r\nA = Shift, Enter\r\nMenu = F2\r\n");
+            check(menus_controls(with_mod).size() == 3 && (with_mod.keys_by = its_keys.mod, with_mod.menus = its_keys.controls, true) &&
+                      menus_controls(with_mod).size() == 9,
+                  "3.9.0: VODKA's keys, or that mod's in their place");
+            {
+                QuitPopup q;
+                q.stage = kQuitAsk;
+                const int button = q.button;
+                check(quit_act(q, kClear) == kQuitStay && quit_act(q, kPartDown) == kQuitStay && quit_act(q, kPartUp) == kQuitStay &&
+                          q.button == button && q.stage == kQuitAsk,
+                      "3.9.0: Delete, PgUp and PgDn do nothing in Quit's popup");
+            }
+
+            // From the start menu: the mouse's other buttons, the wheel, Esc.
+            {
+                with_mod.controls.clear();
+                StartMenuPage s;
+                start_page_open(s, find_mods(at8, with_mod), mods8, with_mod, false);
+                s.page.mod = mod_index(s.page, "Own Controls");
+                double now9 = 500.0;
+                const auto send = [&](int kind, int a, int b = 0, int c = 0) { return start_input(s, kind, a, b, c, now9); };
+                const auto tap = [&](uint32_t vk) {
+                    send(kStartKeyDown, static_cast<int>(vk));
+                    send(kStartKeyUp, static_cast<int>(vk));
+                };
+                tap(VK_SHIFT);   // the mod's key for A
+                const auto its_row = [&]() -> const Row& {
+                    return s.page.mods[static_cast<std::size_t>(s.page.mod)].rows[static_cast<std::size_t>(s.page.row)];
+                };
+                const bool in_settings = s.page.mode == kWindow && s.page.keeps_keys && s.page.back_key == "Esc";
+                std::string got;
+                for (const int c : {2, 3, 4, 1}) {
+                    now9 += 10.0;
+                    tap(VK_RETURN);
+                    got += (s.page.capture ? "" : "!") + std::string();
+                    send(kStartButtonDown, 900, 500, c);
+                    send(kStartButtonUp, 900, 500, c);
+                    got += utf8(its_row().text) + (s.page.capture ? "? " : " ");
+                }
+                now9 += 10.0;
+                tap(VK_RETURN);
+                send(kStartWheel, -1, 900, 500);
+                got += utf8(its_row().text);
+                check(in_settings && got == "Mouse3 Mouse4 Mouse5 Mouse2 WheelDown", ("3.9.0: from the start menu: the mouse's buttons and its wheel (" + got + ")").c_str());
+                now9 += 10.0;
+                tap(VK_RETURN);
+                send(kStartKeyDown, VK_ESCAPE);
+                now9 += 0.2;
+                send(kStartKeyUp, VK_ESCAPE);
+                const bool cancelled = !s.page.capture && !s.page.close && s.page.mode == kWindow && its_row().text == L"WheelDown";
+                now9 += 10.0;
+                tap(VK_RETURN);
+                send(kStartKeyDown, VK_ESCAPE);
+                for (int i = 0; i < 30 && s.page.capture; ++i) {
+                    now9 += 0.03;
+                    send(kStartKeyDown, VK_ESCAPE, 0, 1);
+                }
+                const bool held_esc = !s.page.capture && its_row().text == L"Esc";
+                now9 += 0.03;
+                send(kStartKeyDown, VK_ESCAPE, 0, 1);   // still held: not Back
+                send(kStartKeyUp, VK_ESCAPE);
+                check(cancelled && held_esc && s.page.mode == kWindow && !s.page.on_buttons, "3.9.0: ... Esc cancels, held it is the key, and no more than that");
+                now9 += 10.0;
+                tap(VK_RETURN);
+                tap('P');
+                const bool p_key = its_row().text == L"P" && !s.page.capture;
+                now9 += 10.0;
+                send(kStartButtonDown, 900, 500, 2);
+                send(kStartButtonDown, 900, 500, 3);
+                check(p_key && its_row().text == L"P" && s.page.mode == kWindow && !s.page.on_buttons,
+                      "3.9.0: ... P is a key there; the other buttons do nothing else on the page");
+                // What ended the wait does nothing more: PgDn held on, the rest of the wheel's turn.
+                now9 += 10.0;
+                tap(VK_RETURN);
+                const int stood = s.page.row, top = s.page.row_top;
+                send(kStartKeyDown, VK_NEXT);
+                for (int i = 0; i < 5; ++i)
+                    send(kStartKeyDown, VK_NEXT, 0, 1);
+                const bool still_there = s.page.row == stood && its_row().text == L"PageDown";
+                send(kStartKeyUp, VK_NEXT);
+                tap(VK_NEXT);
+                const bool goes_on = s.page.row != stood;
+                s.page.row = stood;
+                now9 += 10.0;
+                tap(VK_RETURN);
+                send(kStartWheel, -1, 900, 500);
+                const std::wstring turned = its_row().text;
+                s.page.row_top = top;
+                const PageLayout list = draw_page(paint, 1920, 1080, s.page, now9);
+                s.layout = list;
+                for (int i = 0; i < 4; ++i) {
+                    now9 += 0.1;
+                    send(kStartWheel, -1, 1400, 500);
+                }
+                const bool rests = s.page.row == stood && s.page.row_top == list.row_first;
+                now9 += 1.0;
+                send(kStartWheel, -1, 1400, 500);
+                check(still_there && goes_on && turned == L"WheelDown" && rests && s.page.row_top == list.row_first + 1,
+                      "3.9.0: ... a held PgDn and the rest of the wheel's turn do nothing more; a new turn does");
+                s.page.row = stood;
+                // Another window in front.
+                now9 += 10.0;
+                tap(VK_RETURN);
+                send(kStartKeyDown, VK_MENU, VISE_KEY_MOD_ALT);
+                const bool changed_it = send(kStartAway, 0) == 1;
+                check(changed_it && !s.page.capture && its_row().text == L"WheelDown" && send(kStartAway, 0) == 0 && s.page.mode == kWindow,
+                      "3.9.0: ... Alt+Tab ends the wait");
+                // Ctrl and Alt as the menus' keys.
+                s.page.mode = kList;
+                s.keys = start_keys({{VK_CONTROL, "Yes", L"a"}, {VK_MENU, "No", L"b"}});
+                send(kStartKeyDown, VK_CONTROL, VISE_KEY_MOD_CTRL);
+                send(kStartKeyUp, VK_CONTROL);
+                const bool by_ctrl = s.page.mode == kWindow;
+                send(kStartKeyDown, VK_MENU, VISE_KEY_MOD_ALT | VISE_KEY_MOD_CTRL);
+                const bool both_held = s.page.mode == kWindow && !s.page.on_buttons;
+                send(kStartKeyUp, VK_MENU);
+                send(kStartKeyDown, VK_MENU, VISE_KEY_MOD_ALT);
+                check(by_ctrl && both_held && (s.page.mode == kList || s.page.on_buttons), "3.9.0: ... Ctrl and Alt can be the menus' keys");
+            }
+            // --- a mod's own line in the pause menu, and the page it opens (3.10.0) ---
+            {
+                const auto with_line = [&](const std::string& line, const char* more = "") {   // its notes, with pause_menu=
+                    std::string info = own_info + more;
+                    info.replace(info.find("menu_keys="), 0, line);
+                    return info;
+                };
+                std::vector<std::string> said;
+                const auto line_of = [&](const std::string& info, bool running = true) {
+                    write_file(own + L"\\modsettings.ini", info);
+                    said.clear();
+                    return own_line(lines_asked(mods8, e8), [running](const std::wstring& name) { return running || name == L"MapTrips"; },
+                                    [&said](const std::string& s) { said.push_back(s); });
+                };
+                const auto words_of = [](const OwnLine& l) { return utf8(l.folder) + "|" + l.mod + "|" + l.label; };
+                check(words_of(line_of(own_info)) == "||" && words_of(line_of(with_line("pause_menu=\r\n"))) == "||" && said.empty(),
+                      "3.10.0: no line of its own without pause_menu=");
+                check(words_of(line_of(with_line("pause_menu= Your Keys \r\n"))) == "OwnControls|Own Controls|Your Keys" && said.empty(),
+                      "3.10.0: pause_menu=: whose the line is, and what it says");
+                check(words_of(line_of(with_line("pause_menu=Your Keys\r\n"), false)) == "||" && said.empty(),
+                      "3.10.0: ... not while the mod doesn't run");
+                std::string refused;
+                for (const char* no : {"Mods", "mods", "Manage Mods", "manage mods", "Quit", "QUIT", "A line of twenty-five char"})
+                    refused += line_of(with_line(std::string("pause_menu=") + no + "\r\n")).folder.empty() && said.size() == 1 ? "" : std::string(" ") + no;
+                refused += line_of(with_line("pause_menu=A line of twenty-four ch\r\n")).folder.empty() ? " 24" : "";
+                check(refused.empty(), ("3.10.0: ... nor one that is there already, or too long (" + refused + ")").c_str());
+                std::string trips = travel_info;
+                trips.replace(trips.find("[mod]\r\n") + 7, 0, "pause_menu=Trips\r\n");
+                write_file(mods8 + L"\\MapTrips\\modsettings.ini", trips);
+                const OwnLine first = line_of(with_line("pause_menu=Your Keys\r\n"));
+                const bool in_log = said.size() == 1 && said[0].rfind("Own Controls asks for a line", 0) == 0;
+                const OwnLine alone_there = line_of(with_line("pause_menu=Your Keys\r\n"), false);
+                check(words_of(first) == "MapTrips|Map Trips|Trips" && in_log && words_of(alone_there) == "MapTrips|Map Trips|Trips" && said.empty(),
+                      ("3.10.0: two that ask: the first one has it, and the log says so (" + words_of(first) + ")").c_str());
+                write_file(mods8 + L"\\MapTrips\\modsettings.ini", travel_info);
+
+                // The keys that change the tabs: LB and RB of the menus, where they do nothing else.
+                std::string its_info = with_line("pause_menu=Your Keys\r\n", (key9("tab_back", "Tab back", "Q") + key9("tab_on", "Tab on", "E")).c_str());
+                its_info.replace(its_info.find("Menu stop stop_2"), 0, "LB tab_back, RB tab_on, ");
+                std::string its_text = own_text;
+                its_text.replace(its_text.find("stop=Esc"), 0, "tab_back=Q\r\ntab_on=E\r\n");
+                const auto restore = [&] {
+                    write_file(own + L"\\modsettings.ini", its_info);
+                    write_file(own_ini, its_text);
+                };
+                restore();
+                const auto act_of = [](const std::vector<std::pair<uint32_t, Act>>& keys, uint32_t vk) {
+                    const auto k = std::find_if(keys.begin(), keys.end(), [vk](const auto& key) { return key.first == vk; });
+                    return k == keys.end() ? -1 : static_cast<int>(k->second);
+                };
+                const auto its_controls = [&](const std::string& text) {
+                    write_file(own_ini, text);
+                    const auto c = mod_controls(mods8, e8, [](const std::wstring& name) { return name == L"OwnControls"; }).controls;
+                    write_file(own_ini, its_text);
+                    return c;
+                };
+                const auto with_text = [&](std::initializer_list<std::pair<const char*, const char*>> lines) {
+                    std::string text = its_text;
+                    for (const auto& [from, to] : lines)
+                        text.replace(text.find(std::string("\n") + from) + 1, std::strlen(from), to);
+                    return text;
+                };
+                const auto tab_keys = menu_keys(its_controls(its_text));
+                check(act_of(tab_keys, 'Q') == kPartUp && act_of(tab_keys, 'E') == kPartDown && act_of(tab_keys, VK_PRIOR) == kPartUp &&
+                          act_of(tab_keys, VK_NEXT) == kPartDown,
+                      "3.10.0: menu_keys= LB and RB: the tab before and after, as PgUp and PgDn");
+                const auto tab_clash = menu_keys(its_controls(with_text({{"no=R", "no=Q"}, {"tab_on=E", "tab_on=Enter"}})));
+                check(act_of(tab_clash, 'Q') == kBack && act_of(tab_clash, VK_RETURN) == kAccept, "3.10.0: ... but for keys that do something else there");
+                Page called;
+                called.layouts = e8.layouts;
+                const auto names_of = [&](const std::vector<std::pair<uint32_t, Act>>& keys) {
+                    name_keys(called, keys);
+                    return called.tab_keys[0] + " " + called.tab_keys[1] + " " + called.first_back;
+                };
+                const std::string by_mod = names_of(tab_keys), by_page = names_of(tab_clash),
+                                  stock = names_of(menu_keys(read_controls("[Controller]\r\nA = Shift, Enter\r\nB = R, Backspace\r\nMenu = Esc\r\n")));
+                const std::vector<std::pair<uint32_t, Act>> no_back{{VK_RETURN, kAccept}, {VK_ESCAPE, kClose}};
+                check(quit_back_name(tab_keys, e8.layouts, true) == "R" && quit_back_name(tab_keys, e8.layouts, false) == "Backspace" &&
+                          quit_back_name(no_back, e8.layouts, true) == "Right Mouse",
+                      "3.10.0: Back's name in Quit's popup: the pause menu's own where a mod has the game's keys; no key for it: the mouse's");
+                check(by_mod == "Q E R" && by_page == "PgUp PgDn Q" && stock == "PgUp PgDn R",
+                      ("3.10.0: ... their names on the page, and Back's as the game's menus have it (" + by_mod + ", " + by_page + ", " + stock + ")").c_str());
+
+                // The page as that line opens it.
+                const auto own_page = [&] {
+                    p = Page{};
+                    for (const ModRow& m : find_mods(at8, e8)) {
+                        if (m.name == "Own Controls")
+                            p.mods = {m};
+                    }
+                    p.layouts = e8.layouts;
+                    p.keeps_keys = p.alone = true;
+                    p.title = "YOUR KEYS";
+                    name_keys(p, tab_keys);
+                    open_window(p);
+                    t9 += 20.0;
+                };
+                own_page();
+                const auto here = [&] { return mod("Own Controls").rows[static_cast<std::size_t>(p.row)].label; };
+                std::string tabs;
+                for (const Part& part : parts_of(p.mods[0]))
+                    tabs += part.name + "=" + p.mods[0].rows[static_cast<std::size_t>(part.row)].label + "|";
+                check(p.mode == kWindow && here() == "Walk forward" && tabs == "On foot=Walk forward|Menus=Yes|Other=Pace|",
+                      ("3.10.0: the page: a tab for each heading (" + tabs + ")").c_str());
+                L = draw9();
+                std::string listed_there;
+                for (std::size_t i = 0; i < L.rows.size(); ++i)
+                    listed_there += p.mods[0].rows[static_cast<std::size_t>(L.row_first) + i].label + "|";
+                check(listed_there == "Walk forward|Run|Hit|Next tool|Wave|" && L.parts.size() == 3 && has9("YOUR KEYS") && has9("ON FOOT") && has9("MENUS") &&
+                          has9("OTHER") && has9("Q") && has9("E") && has9("WALK FORWARD") && has9("DEFAULT") && L.row_bar.count == 5,
+                      ("3.10.0: ... with its title, its tabs between their keys, and one tab's settings (" + listed_there + ")").c_str());
+                check(!has9("INSTALLED MODS") && !has9("Ok") && !has9("Cancel") && !has9("Own Controls") && !has9("SETTINGS") && !has9("INFO") && L.buttons.empty() &&
+                          L.mod_rows.empty() && L.switches.empty() && L.info_tab.w == 0.0 && L.settings_tab.w == 0.0 && L.link.w == 0.0,
+                      "3.10.0: ... no list of mods, no Info tab, no Ok");
+                std::vector<std::pair<Box, int>> foot;
+                for (const auto& h : L.hint_boxes) {
+                    if (h.first.y > 900.0)
+                        foot.push_back(h);
+                }
+                PageLayout at_foot;
+                at_foot.hint_boxes = foot;
+                check(hints9(at_foot) == "Up / Down=Move|Enter=Change|Space=Default|Del=No key|R=Back" && L.hint_boxes.size() == foot.size() + 2,
+                      ("3.10.0: ... and the hints at its foot (" + hints9(at_foot) + ")").c_str());
+                {   // Back's name on the usual page: the game's own hint's where a mod has its keys, else (and in the start menu) as ever
+                    std::string named_there;
+                    for (const auto& [mods_keys, in_start] : {std::pair<bool, bool>{true, false}, {false, false}, {true, true}}) {
+                        Page usual;
+                        usual.mods = p.mods;
+                        usual.layouts = e8.layouts;
+                        usual.keeps_keys = mods_keys;
+                        usual.start = in_start;
+                        name_keys(usual, tab_keys);
+                        std::swap(p, usual);
+                        const std::string all = hints9(draw9());
+                        std::swap(p, usual);
+                        named_there += all.substr(all.find_last_of('|') + 1) + " ";
+                    }
+                    check(named_there == "R=Back Backspace=Back Backspace=Back ",
+                          ("3.10.0: Back's name on the usual page: as in the pause menu, where a mod has the game's keys (" + named_there + ")").c_str());
+                }
+
+                // Up and Down stay in the tab, round its ends; LB, RB, PgUp and PgDn go from tab to tab.
+                std::string trail = here();
+                for (const Act act : {kUp, kDown, kDown, kPartDown, kUp, kDown, kPartDown, kDown, kPartDown, kPartUp, kPartUp, kLeft, kRight}) {
+                    page_act(p, act, e8, t9);
+                    trail += "|" + here();
+                }
+                check(trail == "Walk forward|Wave|Walk forward|Run|Yes|Esc leaves|Yes|Pace|Restore default keys|Walk forward|Pace|Yes|Yes|Yes" && !p.on_buttons,
+                      ("3.10.0: Up and Down stay in the tab, the tabs' keys go round them (" + trail + ")").c_str());
+
+                // The mouse: a tab, its keys, the tab under it.
+                L = draw9();
+                click9(L, L.parts[2].first, false, 0.0);
+                const std::string by_tab = here();
+                L = draw9();
+                page_act(p, kDown, e8, t9);
+                click9(L, L.parts[2].first, false, 0.0);
+                const std::string same_tab = here();
+                click9(L, L.hint_boxes[L.hint_boxes.size() - 1].first.y < 200.0 ? L.hint_boxes.back().first : L.hint_boxes[0].first, false, 0.0);
+                const auto on_top = [&](int act) {   // the key box beside the tabs that does `act`
+                    for (const auto& [b, does] : L.hint_boxes) {
+                        if (does == act && b.y < 200.0)
+                            return b;
+                    }
+                    return Box{};
+                };
+                p.row = parts_of(p.mods[0])[2].row;
+                L = draw9();
+                click9(L, on_top(kPartDown), false, 0.0);
+                const std::string on = here();
+                click9(L, on_top(kPartUp), false, 0.0);
+                check(by_tab == "Pace" && same_tab == "Restore default keys" && on == "Walk forward" && here() == "Pace",
+                      ("3.10.0: a click on a tab, and on the keys beside them (" + by_tab + ", " + same_tab + ", " + on + ", " + here() + ")").c_str());
+                L = draw9();
+                const auto over = [&](const Box& b) {
+                    page_hover(p, L, b.x + b.w / 2, b.y + b.h / 2);
+                    return p.part_hover;
+                };
+                const int over_first = over(L.parts[0].first), over_row = over(L.rows[1]);
+                p.row = row_index(p.mods[0], L"walk");
+                page_act(p, kAccept, e8, t9);
+                const int while_waiting = over(L.parts[0].first);
+                page_act(p, kBack, e8, t9);
+                check(over_first == 0 && over_row == -1 && while_waiting == -1 && !p.close, "3.10.0: the tab under the mouse, not while it waits for a key");
+
+                // Saved by itself, a moment after the last change.
+                own_page();
+                const std::string before = its_text;
+                const auto saves = [&](double after, bool at_once = false) { return save_itself(p, e8, t9 + after, at_once); };
+                const bool nothing_yet = !saves(0.0) && !saves(5.0, true) && file_text(own_ini) == before;
+                press9(L"walk", 'T');
+                const bool not_at_once = !saves(0.0) && !saves(0.3) && file_text(own_ini) == before;
+                const bool then_saved = saves(0.45);
+                std::string want = its_text;
+                want.replace(want.find("walk=W"), 6, "walk=T");
+                check(nothing_yet && not_at_once && then_saved && file_text(own_ini) == want && !settings_changed(p.mods[0]) && !saves(9.0) &&
+                          p.status == "Walk forward is now T." && !p.close && p.mode == kWindow,
+                      ("3.10.0: a change is saved by itself, a moment later (" + p.status + ")").c_str());
+                press9(L"walk", 'K');
+                saves(0.0);
+                press9(L"walk", 'T');
+                check(!saves(0.1) && !saves(5.0, true) && file_text(own_ini) == want, "3.10.0: ... changed back before that: nothing to save");
+                p.row = row_index(p.mods[0], L"pace");
+                bool early = false;
+                for (int i = 0; i < 20; ++i) {   // held: a step every tenth of a second
+                    page_act(p, kRight, e8, t9 + 0.1 * i);
+                    early = saves(0.1 * i) || early;
+                }
+                const std::wstring pace = text9(L"pace");
+                check(!early && saves(1.9 + 0.41) && file_text(own_ini).find("pace=" + utf8(pace) + "\r\n") != std::string::npos && pace != L"1.43",
+                      ("3.10.0: ... a number held on: saved once, when it stands (" + utf8(pace) + ")").c_str());
+                t9 += 10.0;
+                press9(L"run", 'J');
+                page_act(p, kBack, e8, t9 + 0.1);
+                check(p.close && p.mode == kWindow && !p.on_buttons && saves(0.1, true) && file_text(own_ini).find("run=J\r\n") != std::string::npos &&
+                          pending_of(p).empty(),
+                      "3.10.0: Back closes the page without a question: what isn't saved yet is, at once");
+
+                // It can't be saved: said, tried again every few seconds.
+                own_page();
+                {
+                    const auto write_before = e8.write;
+                    int tries = 0;
+                    e8.write = [&tries](const std::wstring&, const std::string&, std::string* error) {
+                        ++tries;
+                        if (error)
+                            *error = "in use";
+                        return false;
+                    };
+                    press9(L"run", 'H');
+                    const std::string stays = file_text(own_ini);
+                    saves(0.0);
+                    const bool failed = !saves(0.5) && p.status.rfind("Couldn't save ", 0) == 0 && p.status.find("It is tried again.") != std::string::npos;
+                    const int after_first = tries;
+                    const bool waits_a_while = !saves(1.0) && !saves(3.0) && tries == after_first;
+                    saves(3.6);
+                    const int after_second = tries;
+                    const std::string words = p.status;
+                    e8.write = write_before;
+                    const bool untouched = file_text(own_ini) == stays && settings_changed(p.mods[0]);
+                    const bool at_last = saves(6.7) && p.status == "Saved." && file_text(own_ini).find("run=H\r\n") != std::string::npos;
+                    check(failed && after_first > 0 && waits_a_while && after_second > after_first && untouched && at_last,
+                          ("3.10.0: a save that fails: the page says so and tries again (" + words + ")").c_str());
+                    e8.write = [](const std::wstring&, const std::string&, std::string*) { return false; };
+                    press9(L"run", 'U');
+                    p.close = true;
+                    check(!saves(0.0, true) && pending_of(p).size() == 1, "3.10.0: ... still not when it closes: kept for the next time");
+                    e8.write = write_before;
+                }
+
+                restore();
+
+                // A double click (or a double Enter) on the line that opens the page is one: the second isn't for what lies there.
+                own_page();
+                p.opened_at = t9;
+                L = draw9();
+                const Box on_run = L.rows[1], on_menus = L.parts[1].first;
+                click9(L, on_run, false, 0.2);
+                const bool no_wait = !p.capture;
+                click9(L, on_menus, false, 0.3);
+                page_act(p, kAccept, e8, t9 + 0.45);
+                const bool nothing_done = no_wait && !p.capture && here() == "Walk forward" && !settings_changed(p.mods[0]) && p.status.empty();
+                page_act(p, kDown, e8, t9 + 0.45);
+                const std::string moves = here();
+                click9(L, on_menus, false, 0.55);
+                const std::string later_on = here();
+                page_act(p, kAccept, e8, t9 + 0.6);
+                check(nothing_done && moves == "Run" && later_on == "Yes" && p.capture,
+                      ("3.10.0: a double click on its line only opens it (" + moves + ", " + later_on + ")").c_str());
+                fresh9();
+                close_window(p, true);
+                p.opened_at = t9;
+                L = draw9();
+                const Box its_switch = L.switches[static_cast<std::size_t>(p.mod - L.mod_first)];
+                const bool was_on = mod("Own Controls").want_on;
+                click9(L, its_switch, false, 0.2);
+                const bool left_alone = mod("Own Controls").want_on == was_on;
+                click9(L, its_switch, false, 0.6);
+                check(left_alone && mod("Own Controls").want_on != was_on, "3.10.0: ... nor does one on Mods");
+
+                // A tab's key, and the mouse still where it was: the highlight stays in the new tab.
+                own_page();
+                L = draw9();
+                page_act(p, kPartDown, e8, t9);
+                page_hover(p, L, L.rows[2].x + 5.0, L.rows[2].y + 5.0);
+                const std::string in_new = here();
+                click9(L, L.rows[2], false, 0.0);
+                check(in_new == "Yes" && here() == "Yes" && !p.capture, ("3.10.0: a tab's key with the mouse on a row of the old one (" + in_new + ")").c_str());
+
+                // A key without a line in the file gets one: the highlight goes along. No save while the page waits for a key.
+                {
+                    std::string shorter = its_text;
+                    shorter.erase(shorter.find("run=Shift\r\n"), 11);
+                    write_file(own_ini, shorter);
+                    own_page();
+                    const int before_at = row_index(p.mods[0], L"run");
+                    press9(L"run", 'J');
+                    const bool on_it = here() == "Run";
+                    p.row = row_index(p.mods[0], L"run");
+                    page_act(p, kAccept, e8, t9 + 0.1);
+                    const bool held_back = p.capture && !saves(0.0) && !saves(5.0) && p.capture && file_text(own_ini) == shorter;
+                    p.capture = false;
+                    const bool saved_then = saves(5.1);
+                    const int after_at = row_index(p.mods[0], L"run");
+                    check(on_it && held_back && saved_then && file_text(own_ini).find("run=J\r\n") != std::string::npos && here() == "Run" && p.row == after_at,
+                          ("3.10.0: a key that gets its line: the highlight stays on it; nothing is saved while it waits for a key (row " +
+                           std::to_string(before_at) + ", then " + std::to_string(after_at) + ")").c_str());
+                    // ... and with others under it: the rows between move, it doesn't.
+                    write_file(own_ini, shorter);
+                    own_page();
+                    press9(L"run", 'J');
+                    p.row = row_index(p.mods[0], L"pace");
+                    page_act(p, kRight, e8, t9);
+                    const bool saved_too = !saves(0.0) && saves(0.5);
+                    check(saved_too && here() == "Pace" && p.row == row_index(p.mods[0], L"pace"), "3.10.0: ... nor does it leave another setting");
+                }
+                restore();
+
+                // What Mods kept and the mod's own page saved since: the newer change counts, the others are still there.
+                {
+                    fresh9();
+                    press9(L"walk", 'H');
+                    press9(L"run", 'J');
+                    std::vector<Pending> kept = pending_of(p);
+                    own_page();
+                    press9(L"walk", 'T');
+                    const std::optional<std::string> was = p.mods[0].disk;
+                    const bool saved_one = saves(0.0, true);
+                    for (Pending& k : kept)
+                        follow_save(k, p.mods[0], was, e8);
+                    const std::string noted = kept.size() == 1 && kept[0].edits.size() == 1 ? kept[0].edits[0] : std::string("?");
+                    const std::string left = kept.size() == 1 && kept[0].draft ? *kept[0].draft : std::string();
+                    check(saved_one && noted == "run=J" && left.find("walk=T\r\n") != std::string::npos && left.find("run=J\r\n") != std::string::npos &&
+                              kept[0].disk == p.mods[0].disk,
+                          ("3.10.0: the same setting changed on both pages: the newer change counts (" + noted + ")").c_str());
+                    press9(L"run", 'K');
+                    const std::optional<std::string> then = p.mods[0].disk;
+                    const bool saved_two = saves(0.0, true);
+                    for (Pending& k : kept)
+                        follow_save(k, p.mods[0], then, e8);
+                    check(saved_two && kept.size() == 1 && !kept[0].draft && kept[0].edits.empty(), "3.10.0: ... nothing left of what was kept");
+                }
+                restore();
+
+                // All keys back to their defaults, and Undo changes: a second press, not a double click.
+                own_page();
+                const auto at_end = [&](Row::Kind kind) {
+                    for (std::size_t i = 0; i < p.mods[0].rows.size(); ++i) {
+                        if (p.mods[0].rows[i].kind == kind)
+                            p.row = static_cast<int>(i);
+                    }
+                    return p.mods[0].rows[static_cast<std::size_t>(p.row)].kind == kind;
+                };
+                const auto enter = [&](double after) {
+                    page_act(p, kAccept, e8, t9 + after);
+                    return settings_changed(p.mods[0]);
+                };
+                const bool there = at_end(Row::kDefaults);
+                const bool first_press = enter(0.0), doubled = enter(0.2);
+                const std::string asks = p.status;
+                page_act(p, kUp, e8, t9 + 0.5);
+                page_act(p, kDown, e8, t9 + 0.6);
+                const bool moved_away = enter(1.0), too_late = enter(8.0), again = enter(8.5);
+                check(there && !first_press && !doubled && asks.rfind("Press it once more: ", 0) == 0 && !moved_away && !too_late && again && text9(L"run") == L"Shift",
+                      ("3.10.0: Restore default keys asks for a second press (" + asks + ")").c_str());
+                saves(9.0);
+                saves(9.5);
+                const bool can_undo = at_end(Row::kUndo);
+                const std::string stood = file_text(own_ini);
+                const bool undo_first = enter(20.0), undo_second = enter(20.5);
+                const std::string undone = p.status;
+                saves(21.0);
+                saves(21.5);
+                check(can_undo && !undo_first && undo_second && file_text(own_ini) != stood && undone == "Everything here is as it was before the first change.",
+                      ("3.10.0: ... Undo changes too (" + undone + ")").c_str());
+                {
+                    fresh9();
+                    p.row = row_index(mod("Own Controls"), L"walk");
+                    press9(L"walk", 'M');
+                    at_end(Row::kDefaults);
+                    for (std::size_t i = 0; i < mod("Own Controls").rows.size(); ++i) {
+                        if (mod("Own Controls").rows[i].kind == Row::kDefaults)
+                            p.row = static_cast<int>(i);
+                    }
+                    page_act(p, kAccept, e8, t9);
+                    check(text9(L"walk") == L"W" && !save_itself(p, e8, t9 + 9.0, true) && settings_changed(mod("Own Controls")),
+                          "3.10.0: on the usual page one press does it, and nothing is saved by itself");
+                }
+                restore();
+
+                // A tab with more settings than fit: the wheel, the scrollbar and the highlight stay in it.
+                std::string many = its_info, many_lines;
+                for (int i = 0; i < 100; ++i) {
+                    const std::string id = "act_" + std::to_string(i);
+                    many += key9(id.c_str(), ("Act " + std::to_string(i)).c_str(), "K");
+                    many_lines += (i % 25 == 0 ? "[Part " + std::to_string(i / 25) + "]\r\n" : std::string()) + id + "=K\r\n";
+                }
+                write_file(own + L"\\modsettings.ini", many);
+                write_file(own_ini, many_lines);
+                own_page();
+                page_act(p, kPartDown, e8, t9);   // Part 1: its 25
+                const auto span = shown_span(p, p.mods[0]);
+                L = draw9();
+                const bool begins = here() == "Act 25" && span.to - span.from == 25 && L.row_first == span.from && L.row_bar.count == 25 && L.rows.size() == 13;
+                std::string out_of_it;
+                const auto stays_in = [&](const char* what) {
+                    L = draw9();
+                    if (p.row < span.from || p.row >= span.to || L.row_first < span.from || L.row_first + static_cast<int>(L.rows.size()) > span.to)
+                        out_of_it += std::string(" ") + what;
+                };
+                for (int i = 0; i < 12; ++i) {
+                    page_wheel(p, L, -1, false, 0.0, 0.0);
+                    stays_in("wheel down");
+                }
+                const bool at_bottom = L.row_first == span.to - 13;
+                for (int i = 0; i < 12; ++i) {
+                    page_wheel(p, L, 1, false, 0.0, 0.0);
+                    stays_in("wheel up");
+                }
+                const bool at_top = L.row_first == span.from;
+                const ScrollBar bar = L.row_bar;
+                page_click(p, L, bar.grab.x + bar.grab.w / 2, bar.grab.y + bar.grab.h - 1.0, false, e8, t9);
+                stays_in("the bar's end");
+                const bool dragged = L.row_first == span.to - 13;
+                page_drag(p, L, bar.grab.y);
+                stays_in("the bar's top");
+                const bool dragged_up = L.row_first == span.from;
+                p.drag = kNoBar;
+                p.row = span.from;
+                p.row_fit = -1;
+                page_act(p, kUp, e8, t9);
+                stays_in("up, round its end");
+                check(begins && at_bottom && at_top && dragged && dragged_up && here() == "Act 49" && L.row_first == span.to - 13 && out_of_it.empty(),
+                      ("3.10.0: a long tab: the wheel, its scrollbar and the highlight stay in it (" + here() + out_of_it + ")").c_str());
+
+                // Many tabs, long ones: smaller, then those before the shown one go; never past the edge.
+                std::string long_lines;
+                for (int i = 0; i < 100; ++i)
+                    long_lines += (i % 5 == 0 ? "[A heading with many words " + std::to_string(i / 5) + "]\r\n" : std::string()) + "act_" + std::to_string(i) + "=K\r\n";
+                write_file(own_ini, long_lines);
+                own_page();
+                const int tab_count = static_cast<int>(parts_of(p.mods[0]).size());
+                std::string bad_tabs;
+                for (int i = 0; i < tab_count; ++i) {
+                    L = draw9();
+                    bool shown_there = false;
+                    double end = 0.0;
+                    for (const auto& [b, part] : L.parts) {
+                        shown_there = shown_there || part == i;
+                        end = std::max(end, b.x + b.w);
+                    }
+                    if (!shown_there || end > 1886.0 || on_top(kPartDown).x + on_top(kPartDown).w > 1887.0 || on_top(kPartDown).x < end)
+                        bad_tabs += " " + std::to_string(i);
+                    page_act(p, kPartDown, e8, t9);
+                }
+                check(tab_count == 20 && bad_tabs.empty(), ("3.10.0: more tabs than fit: the one shown is always there (" + std::to_string(tab_count) + bad_tabs + ")").c_str());
+
+                // No heading, or one: no tabs, no keys beside them.
+                write_file(own + L"\\modsettings.ini", "[mod]\r\nname=Own Controls\r\nfile=OwnControls.ini\r\nkeys=all\r\n" + key9("walk", "Walk forward", "W") +
+                                                           key9("run", "Run", "Shift"));
+                write_file(own_ini, "walk=W\r\nrun=Shift\r\n");
+                own_page();
+                L = draw9();
+                const std::string only = here();
+                page_act(p, kPartDown, e8, t9);
+                check(L.parts.empty() && on_top(kPartDown).w == 0.0 && !has9("GENERAL") && L.rows.size() == p.mods[0].rows.size() && !only.empty(),
+                      "3.10.0: a mod without headings: its settings, no tabs");
+                write_file(own_ini, "[On foot]\r\nwalk=W\r\nrun=Shift\r\n");
+                own_page();
+                L = draw9();
+                check((L.parts.empty() || L.parts.size() == 2) && has9("ON FOOT"), "3.10.0: one heading: its name stands there");
+
+                // What it says of a setting, and when a change counts.
+                {
+                    ModRow m;
+                    Row r;
+                    r.kind = Row::kKey;
+                    r.label = "Jump";
+                    const std::string at_foot_words = saves_words(nullptr);
+                    r.takes = Takes::kAtStart;
+                    const std::string later = saves_words(&r);
+                    check(at_foot_words == "Changes are saved automatically." && later.rfind(at_foot_words + " ", 0) == 0 && later.back() == '.',
+                          ("3.10.0: at the foot: saved by itself, and when a change takes effect (" + later + ")").c_str());
+                }
+                restore();
+                write_file(own + L"\\modsettings.ini", own_info);
+                write_file(own_ini, own_text);
+            }
+            e8.vise_keys = vise_before;
+            for (const std::wstring& f : {own_ini, own + L"\\modsettings.ini", mods8 + L"\\OwnControls.dll"})
+                DeleteFileW(f.c_str());
+            RemoveDirectoryW(own.c_str());
+        }
+        build_fixture();
+    }
+
     // --- Street Scene: its settings here once its phone app is gone ---
     const std::string street_kept =
-        "{\"set_accept\":2,\"set_cops\":3,\"set_rivals\":3,\"set_rubber\":false,\"set_sound\":3,\"set_spots\":1}";
+        "{\"set_accept\":3,\"set_cops\":2,\"set_rivals\":2,\"set_rubber\":false,\"set_sound\":4,\"set_spots\":3}";
     const std::wstring st_runner = root + L"\\runner2", st_json = st_runner + L"\\scripts\\.data\\street_scene_settings.json";
     for (const std::wstring& f : {st_runner, st_runner + L"\\plugins", st_runner + L"\\scripts",
                                   st_runner + L"\\scripts\\.data"})
@@ -16299,7 +22030,7 @@ int wmain(int argc, wchar_t** argv)
                   !json_members("{\"a\":1} x") && !json_members("{\"a\" 1}") && !json_members("{\"a\":\"open}") &&
                   !json_members("{\"a\":[1}") && json_members("{}") && json_members(" {} ")->empty(),
               "JSON: what isn't one object is refused");
-        check(street_payload(street_kept) == "{\"spots\":1,\"rivals\":3,\"accept\":2,\"cops\":3,\"rubber\":false,\"sound\":3}",
+        check(street_payload(street_kept) == "{\"spots\":3,\"rivals\":2,\"accept\":3,\"cops\":2,\"rubber\":false,\"sound\":4}",
               "Street Scene: its race script's settings event, from the file");
         check(street_payload("") == "{\"spots\":3,\"rivals\":3,\"accept\":2,\"cops\":3,\"rubber\":true,\"sound\":3}" &&
                   street_payload("not json") == street_payload("") &&
@@ -16322,8 +22053,8 @@ int wmain(int argc, wchar_t** argv)
               "Street Scene found; its phone app's script, put aside, is no mod");
         {
             const ModRow& sm = sp.mods[0];
-            check(sm.street && lower(sm.file) == lower(st_json) && sm.running && sm.takes == Takes::kOnResume &&
-                      sm.problem.empty() && sm.note.empty(),
+            check(sm.street && lower(sm.file) == lower(st_json) && sm.running && sm.watched &&
+                      row_named(sm, L"set_spots")->takes == Takes::kOnResume && sm.problem.empty() && sm.note.empty(),
                   "Street Scene without its phone app: its settings are here, in its storage file");
             std::string labels;
             for (const Row& r : sm.rows)
@@ -16331,14 +22062,12 @@ int wmain(int argc, wchar_t** argv)
                           (r.text.empty() ? "" : "=" + utf8(r.text));
             std::printf("  street scene: %s\n", labels.c_str());
             check(labels == "Street Rep#|Rep=Rookie  (120)|Next=Street at 200|Race Spots#|"
-                            "Race Spots=Off|Rivals=Up to 3|Racing#|Drivers Accept=Sometimes|Cops=Normal|"
-                            "Rubber Banding=0|Sounds=Normal|How To Race#|Honk Races|Race Spots|Car Meets",
+                            "Race Spots=Normal|Rivals=Up to 2|Racing#|Drivers Accept=Often|Cops=Low|"
+                            "Rubber Banding=0|Sounds=Loud|How To Race#|Honk Races|Race Spots|Car Meets",
                   "Street Scene's rows: its rep, its settings as the file has them, how to race (Call for a Race is "
                   "a phone tile since 3.3.0)");
             check(row_index(sm, L"call") < 0, "no Call for a Race row");
-            check(mod_words(sm, true) == "A opens its settings." &&
-                      mod_words(sm, false) == "Enter or a click opens its settings.",
-                  "the list says what opens its settings: the pad's A, or Enter and a click");
+            check(mod_words(sm) == "Enter or a click opens its settings.", "the list says what opens its settings");
         }
         const double t = 200.0;
         page_act(sp, kAccept, st_env, t);
@@ -16351,9 +22080,13 @@ int wmain(int argc, wchar_t** argv)
         sp.row = row_index(sp.mods[0], L"set_spots");
         page_act(sp, kRight, st_env, t);
         check(*settings_text(sp.mods[0]) ==
-                      "{\"set_accept\":2,\"set_cops\":3,\"set_rivals\":3,\"set_rubber\":false,\"set_sound\":3,\"set_spots\":2}" &&
-                  read_file(st_json).value_or("") == street_kept && sent.empty() && sp.status == "Race Spots is now Rare.",
-              "Race Spots to Rare: kept by the page, nothing sent yet");
+                      "{\"set_accept\":3,\"set_cops\":2,\"set_rivals\":2,\"set_rubber\":false,\"set_sound\":4,\"set_spots\":4}" &&
+                  read_file(st_json).value_or("") == street_kept && sent.empty() && sp.status == "Race Spots is now Often.",
+              "Race Spots to Often: kept by the page, nothing sent yet");
+        check(restart_words(sp) == "No game restart is needed for the change." &&
+                  leave_words(kLeaveOk, false, waits_of(sp)) ==
+                      "Saves the changes and goes back to the pause menu. They take effect when you're back in the game.",
+              "3.7.2: Street Scene takes its settings as the game goes on: no restart");
         sp.row = row_index(sp.mods[0], L"set_rubber");
         page_act(sp, kAccept, st_env, t);
         check(settings_text(sp.mods[0])->find("\"set_rubber\":true") != std::string::npos &&
@@ -16366,9 +22099,9 @@ int wmain(int argc, wchar_t** argv)
         page_act(sp, kBack, st_env, t);
         page_act(sp, kAccept, st_env, t);
         check(sp.close && read_file(st_json).value_or("") ==
-                              "{\"set_accept\":2,\"set_cops\":3,\"set_rivals\":3,\"set_rubber\":true,\"set_sound\":3,\"set_spots\":2}" &&
+                              "{\"set_accept\":3,\"set_cops\":2,\"set_rivals\":2,\"set_rubber\":true,\"set_sound\":4,\"set_spots\":4}" &&
                   sent.size() == 1 && sent[0].first == "street_race:settings" &&
-                  sent[0].second == "{\"spots\":2,\"rivals\":3,\"accept\":2,\"cops\":3,\"rubber\":true,\"sound\":3}",
+                  sent[0].second == "{\"spots\":4,\"rivals\":2,\"accept\":3,\"cops\":2,\"rubber\":true,\"sound\":4}",
               "saved on the way out: the file, and the race script gets the settings");
         Page undo;
         undo.mods = find_mods(st_at, st_env);
@@ -16437,8 +22170,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(st_json, street_kept);
     }
 
-    // 3.5.0: no "1 / 13" under the list in the game's look either (the user:
-    // "Remove the mod count from the in-game Manage Mods as well"): with more
+    // 3.5.0: no "1 / 13" under the list in the game's look either: with more
     // mods than fit, the place where 3.4.0 drew it (36, 870), between the list
     // and the restart notice, looks as it does with two mods (all fit).
     build_fixture();
@@ -16473,9 +22205,7 @@ int wmain(int argc, wchar_t** argv)
     }
 
     // 3.5.0: no "1 / 10" left of Ok under a mod's settings either, in both
-    // looks (the user: "the settings panel count can go as well, and if it's
-    // in the startup manage mods settings page also, remove it"): with more
-    // settings than fit (the Editor's, made longer), that place looks the same
+    // looks: with more settings than fit (the Editor's, made longer), that place looks the same
     // on their first setting as on their second, where 3.4.0 drew "1 / n",
     // then "2 / n".
     build_fixture();
@@ -16901,7 +22631,7 @@ int wmain(int argc, wchar_t** argv)
     {
         SaveCheck none;
         const auto unread = save_refusal(none);
-        check(unread && unread->why.find("hasn't seen the game") != std::string::npos,
+        check(unread && unread->why.find("hasn't been running long enough") != std::string::npos,
               "Save & Quit: nothing read yet, no save");
         SaveCheck calm;
         calm.have = true;
@@ -16949,9 +22679,18 @@ int wmain(int argc, wchar_t** argv)
 
         QuitPopup q;
         q.stage = kQuitAsk;
-        check(quit_act(q, kRight) == kQuitStay && q.button == 1, "Save & Quit: Right goes to Cancel");
-        check(quit_act(q, kRight) == kQuitStay && q.button == 0, "Save & Quit: Right again, back to Save & Quit");
-        check(quit_act(q, kLeft) == kQuitStay && q.button == 1, "Save & Quit: Left from Save & Quit, round to Cancel");
+        check(quit_buttons(q) == std::vector<QuitButton>{kButtonSave, kButtonQuitUnsaved, kButtonCancel} && q.button == 0,
+              "3.6.0: Save & Quit: the question always has Quit without saving between Save & Quit (lit) and Cancel");
+        check(std::string(quit_button_label(kButtonQuitUnsaved)) == "Quit without saving" &&
+                  quit_button_words(q, kButtonQuitUnsaved) == "Closes the game now: anything since your last save is lost.",
+              "3.6.0: Save & Quit: Quit without saving says what is lost");
+        check(quit_act(q, kRight) == kQuitStay && q.button == 1, "Save & Quit: Right goes to Quit without saving");
+        check(quit_act(q, kAccept) == kQuitGoUnsaved, "3.6.0: Save & Quit: A on Quit without saving quits without saving");
+        check(quit_act(q, kBack) == kQuitGoBack && quit_act(q, kClose) == kQuitGoBack,
+              "3.6.0: Save & Quit: B and Menu go back from Quit without saving too");
+        check(quit_act(q, kRight) == kQuitStay && q.button == 2, "Save & Quit: Right again, to Cancel");
+        check(quit_act(q, kRight) == kQuitStay && q.button == 0, "Save & Quit: Right once more, back to Save & Quit");
+        check(quit_act(q, kLeft) == kQuitStay && q.button == 2, "Save & Quit: Left from Save & Quit, round to Cancel");
         check(quit_act(q, kAccept) == kQuitGoBack, "Save & Quit: A on Cancel, back to the pause menu");
         q.button = 0;
         check(quit_act(q, kAccept) == kQuitGoSave, "Save & Quit: A on Save & Quit saves and quits");
@@ -16970,16 +22709,16 @@ int wmain(int argc, wchar_t** argv)
               "Save & Quit: can't save: Left goes round between Ok and Quit anyway");
         check(quit_buttons(q) == std::vector<QuitButton>{kButtonOk, kButtonQuitAnyway} &&
                   std::string(quit_button_label(kButtonQuitAnyway)) == "Quit anyway" &&
-                  std::string(quit_button_words(kButtonQuitAnyway)) == "Closes the game now. The game will not be saved.",
+                  quit_button_words(q, kButtonQuitAnyway) == "Closes the game now. The game will not be saved.",
               "Save & Quit: can't save: Ok and Quit anyway, which says the game will not be saved");
         q.stage = kQuitAsk;
         q.tried = true;
         q.tried_why = "The game didn't take the save.";
         q.button = 0;
-        check(quit_buttons(q) == std::vector<QuitButton>{kButtonSave, kButtonQuitAnyway, kButtonCancel},
-              "Save & Quit: after a try that didn't save, Quit anyway between Save & Quit and Cancel");
-        check(quit_act(q, kRight) == kQuitStay && q.button == 1 && quit_act(q, kAccept) == kQuitGoQuit,
-              "Save & Quit: ... Right, A: Quit anyway");
+        check(quit_buttons(q) == std::vector<QuitButton>{kButtonSave, kButtonQuitUnsaved, kButtonCancel},
+              "Save & Quit: after a try that didn't save: the same three buttons");
+        check(quit_act(q, kRight) == kQuitStay && q.button == 1 && quit_act(q, kAccept) == kQuitGoUnsaved,
+              "Save & Quit: ... Right, A: Quit without saving");
         check(quit_act(q, kRight) == kQuitStay && q.button == 2 && quit_act(q, kAccept) == kQuitGoBack,
               "Save & Quit: ... Right again, A: Cancel");
         check(quit_act(q, kRight) == kQuitStay && q.button == 0 && quit_act(q, kAccept) == kQuitGoSave,
@@ -16987,13 +22726,13 @@ int wmain(int argc, wchar_t** argv)
         check(quit_act(q, kLeft) == kQuitStay && q.button == 2, "Save & Quit: ... Left from Save & Quit, round to Cancel");
         q.tried = false;
         q.button = 5;
-        check(quit_act(q, kAccept) == kQuitGoBack && q.button == 1,
-              "Save & Quit: a highlight past the buttons (three before, two now) is the last one, Cancel");
+        check(quit_act(q, kAccept) == kQuitGoBack && q.button == 2,
+              "Save & Quit: a highlight past the buttons is the last one, Cancel");
         q.stage = kQuitQuitting;
         q.button = 0;
         check(quit_buttons(q).empty() && quit_act(q, kAccept) == kQuitStay && quit_act(q, kBack) == kQuitStay &&
                   quit_act(q, kClose) == kQuitStay,
-              "Save & Quit: closing the game (Quit anyway): no buttons, nothing goes back");
+              "Save & Quit: closing the game without saving: no buttons, nothing goes back");
         q.close_failed = true;
         check(quit_buttons(q) == std::vector<QuitButton>{kButtonOk} && quit_act(q, kRight) == kQuitStay && q.button == 0 &&
                   quit_act(q, kAccept) == kQuitGoBack && quit_act(q, kBack) == kQuitGoBack,
@@ -17010,6 +22749,65 @@ int wmain(int argc, wchar_t** argv)
                   (std::string("Save & Quit: no buttons while ") + stage_name(stage)).c_str());
         }
 
+        // 3.7.0: the row is named Quit, and Quit without saving can ignore this run's autosaves.
+        check(std::string(kQuitLabel) == "Quit" && std::string(quit_button_label(kButtonSave)) == "Save & Quit",
+              "3.7.0: the pause menu's row is named Quit; its popup's button that saves is Save & Quit");
+        {
+            QuitPopup i;
+            i.stage = kQuitAsk;
+            check(!i.ignore && i.unsaved_does == "Closes the game now: anything since your last save is lost." &&
+                      i.closing == "The game will not be saved.",
+                  "3.7.0: Quit: nothing known of the saves: 3.6.0's words");
+            i.ignore = true;
+            check(quit_buttons(i) == std::vector<QuitButton>{kButtonSave, kButtonQuitUnsaved, kButtonCancel},
+                  "3.7.0: Quit: autosaves to ignore: the question has the same buttons");
+            i.tried = true;
+            check(quit_buttons(i) == std::vector<QuitButton>{kButtonSave, kButtonQuitAnyway, kButtonQuitUnsaved},
+                  "3.7.0: Quit: ... after a try that didn't save: Save & Quit, Quit anyway, Quit without saving");
+            i.button = 1;
+            check(quit_act(i, kAccept) == kQuitGoQuit, "3.7.0: Quit: ... A on Quit anyway: the last autosave stays");
+            i.button = 2;
+            check(quit_act(i, kAccept) == kQuitGoUnsaved, "3.7.0: Quit: ... A on Quit without saving: they are ignored");
+            check(quit_act(i, kBack) == kQuitGoBack && quit_act(i, kClose) == kQuitGoBack,
+                  "3.7.0: Quit: ... B and Menu go back");
+            i.stage = kQuitRefused;
+            i.tried = false;
+            i.button = 0;
+            check(quit_buttons(i) == std::vector<QuitButton>{kButtonOk, kButtonQuitAnyway, kButtonQuitUnsaved},
+                  "3.7.0: Quit: can't save, autosaves to ignore: Ok, Quit anyway, Quit without saving");
+            check(quit_act(i, kRight) == kQuitStay && i.button == 1 && quit_act(i, kAccept) == kQuitGoQuit &&
+                      quit_act(i, kRight) == kQuitStay && i.button == 2 && quit_act(i, kAccept) == kQuitGoUnsaved &&
+                      quit_act(i, kRight) == kQuitStay && i.button == 0 && quit_act(i, kAccept) == kQuitGoBack,
+                  "3.7.0: Quit: ... Right goes through them, A presses each");
+        }
+        const auto at_local = [](WORD year, WORD month, WORD day, WORD hour, WORD minute) {
+            SYSTEMTIME l{}, u{};
+            l.wYear = year;
+            l.wMonth = month;
+            l.wDay = day;
+            l.wHour = hour;
+            l.wMinute = minute;
+            FILETIME f{};
+            TzSpecificLocalTimeToSystemTime(nullptr, &l, &u);
+            SystemTimeToFileTime(&u, &f);
+            return unix_seconds(f);
+        };
+        {
+            const unsigned long long then = at_local(2026, 12, 23, 3, 40);
+            check(when_words(at_local(2026, 12, 23, 0, 5), then) == "today, 00:05" &&
+                      when_words(at_local(2026, 12, 22, 20, 15), then) == "yesterday, 20:15" &&
+                      when_words(at_local(2026, 12, 22, 0, 1), then) == "yesterday, 00:01" &&
+                      when_words(at_local(2026, 12, 21, 23, 59), then) == "21 Dec, 23:59" &&
+                      when_words(at_local(2025, 11, 30, 10, 0), then) == "30 Nov 2025",
+                  "3.7.0: when a save was made: today, yesterday, a day this year, a day of another year");
+            check(when_words(at_local(2026, 12, 31, 23, 50), at_local(2027, 1, 1, 0, 10)) == "yesterday, 23:50" &&
+                      when_words(at_local(2026, 3, 29, 22, 0), at_local(2026, 3, 30, 0, 30)) == "yesterday, 22:00" &&
+                      when_words(at_local(2026, 3, 28, 23, 40), at_local(2026, 3, 30, 0, 30)) == "28 Mar, 23:40" &&
+                      when_words(at_local(2026, 10, 25, 0, 10), at_local(2026, 10, 25, 23, 50)) == "today, 00:10",
+                  "3.7.0: ... across the new year and the days the clocks change");
+        }
+
+
         check(vodka_menu_key({}) == VK_ESCAPE, "Save & Quit: no bindings.ini read: VODKA's Menu is Esc");
         check(vodka_menu_key(read_controls("[Controller]\r\nMenu = Esc\r\nB = R, Backspace\r\n")) == VK_ESCAPE,
               "Save & Quit: bindings.ini's Menu = Esc");
@@ -17017,7 +22815,7 @@ int wmain(int argc, wchar_t** argv)
         check(vodka_menu_key(read_controls("[Controller]\r\nB = R, Backspace\r\n")) == 0,
               "Save & Quit: bindings.ini without a Menu key: none to press");
 
-        check(version_of(L"v3011") == 3011 && version_of(L"V7") == 7 && version_of(L"v") == 0 &&
+        check(version_of(L"v1211") == 1211 && version_of(L"V7") == 7 && version_of(L"v") == 0 &&
                   version_of(L"x12") == 0 && version_of(L"v12a") == 0 && version_of(L"v99999999999") == 0,
               "Save & Quit: version folders by name");
 
@@ -17028,14 +22826,14 @@ int wmain(int argc, wchar_t** argv)
         const std::wstring other_box = saves + L"\\1\\0009000000000001\\00000000-0000-0000-0000-00007952987a";
         for (const std::wstring& f :
              {data, data + L"\\7952987A", saves, saves + L"\\0009000000000001", user_box, user_box + L"\\SARC0015~f3ad35e1a05a7da0",
-              user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v3011", user_box + L"\\SARC0000~f3a9b4e1a0576c96",
-              user_box + L"\\SARC0000~f3a9b4e1a0576c96\\v25", saves + L"\\1", saves + L"\\1\\0009000000000001", other_box,
+              user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1211", user_box + L"\\SARC0000~f3a9b4e1a0576c96",
+              user_box + L"\\SARC0000~f3a9b4e1a0576c96\\v7", saves + L"\\1", saves + L"\\1\\0009000000000001", other_box,
               other_box + L"\\SARC0015~f3ad35e1a05a7da0", other_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1",
               data + L"\\achievements"})
             CreateDirectoryW(f.c_str(), nullptr);
-        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v3011\\data", std::string(300, 'x'));
-        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v3011\\header", std::string(40, 'h'));
-        write_file(user_box + L"\\SARC0000~f3a9b4e1a0576c96\\v25\\data", std::string(500, 'm'));
+        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1211\\data", std::string(300, 'x'));
+        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1211\\header", std::string(40, 'h'));
+        write_file(user_box + L"\\SARC0000~f3a9b4e1a0576c96\\v7\\data", std::string(500, 'm'));
         write_file(other_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1\\data", std::string(10, 'o'));
         const std::wstring was_data = env_var(L"LARP_DATA_DIR");
         SetEnvironmentVariableW(L"LARP_DATA_DIR", (data + L"\\").c_str());
@@ -17052,24 +22850,24 @@ int wmain(int argc, wchar_t** argv)
         const AutosaveBox* mine = box_of(before, user_box + L"\\SARC0015~f3ad35e1a05a7da0");
         const AutosaveBox* other = box_of(before, other_box + L"\\SARC0015~f3ad35e1a05a7da0");
         check(before.size() == 2 && mine && other, "Save & Quit: both autosave containers found, no manual save");
-        check(mine && mine->version == 3011 && mine->bytes == 340, "Save & Quit: the autosave's last version and its bytes");
+        check(mine && mine->version == 1211 && mine->bytes == 340, "Save & Quit: the autosave's last version and its bytes");
         check(other && other->version == 1 && other->bytes == 10, "Save & Quit: the other user's autosave");
         check(!newer_autosave(before, autosaves(folders)), "Save & Quit: nothing new yet");
         // The game writes a new version and drops the old one.
-        CreateDirectoryW((user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v3012").c_str(), nullptr);
+        CreateDirectoryW((user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1212").c_str(), nullptr);
         const AutosaveBox* coming = nullptr;
         std::vector<AutosaveBox> after = autosaves(folders);
         coming = newer_autosave(before, after);
-        check(coming && coming->version == 3012 && coming->bytes == 0, "Save & Quit: a new version folder, empty so far");
-        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v3012\\data", std::string(320, 'y'));
-        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v3012\\header", std::string(40, 'h'));
-        remove_folder(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v3011");
+        check(coming && coming->version == 1212 && coming->bytes == 0, "Save & Quit: a new version folder, empty so far");
+        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1212\\data", std::string(320, 'y'));
+        write_file(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1212\\header", std::string(40, 'h'));
+        remove_folder(user_box + L"\\SARC0015~f3ad35e1a05a7da0\\v1211");
         after = autosaves(folders);
         coming = newer_autosave(before, after);
-        check(coming && coming->version == 3012 && coming->bytes == 360 && lower(coming->path) == lower(mine ? mine->path : L""),
+        check(coming && coming->version == 1212 && coming->bytes == 360 && lower(coming->path) == lower(mine ? mine->path : L""),
               "Save & Quit: the new save, its files in");
         // A manual save doesn't count; a first autosave in a new container does.
-        CreateDirectoryW((user_box + L"\\SARC0000~f3a9b4e1a0576c96\\v26").c_str(), nullptr);
+        CreateDirectoryW((user_box + L"\\SARC0000~f3a9b4e1a0576c96\\v8").c_str(), nullptr);
         check(newer_autosave(after, autosaves(folders)) == nullptr, "Save & Quit: a manual save is not the autosave");
         const std::wstring fresh = saves + L"\\0009000000000002\\00000000-0000-0000-0000-00007952987a";
         for (const std::wstring& f : {saves + L"\\0009000000000002", fresh, fresh + L"\\SARC0015~aa", fresh + L"\\SARC0015~aa\\v1"})
@@ -17086,7 +22884,724 @@ int wmain(int argc, wchar_t** argv)
         SetEnvironmentVariableW(L"LARP_DATA_DIR", was_data.empty() ? nullptr : was_data.c_str());
     }
 
-    // --- 3.3.0: the pad or the keyboard, VODKA's settings' box, Call for a Race's icon ---
+    // --- Quit without saving ignores the run's autosaves (3.7.0): saves as VODKA keeps them ---
+    {
+        const std::wstring data = root + L"\\quitsaves", title = data + L"\\7952987A", saves = title + L"\\saves";
+        const std::wstring game = saves + L"\\0009000000000001\\00000000-0000-0000-0000-00007952987a";
+        const std::wstring autosave = game + L"\\SARC0015~f3ad35e1a05a7da0", by_hand = game + L"\\SARC0000~f3a9b4e1a0576c96";
+        const std::wstring home = title + L"\\ManageMods", ignored = home + L"\\ignored autosaves", note = home + L"\\quit.ini";
+        const std::wstring at_start = home + L"\\autosave at start", not_back = home + L"\\not put back";
+        const std::wstring copy = at_start + L"\\SARC0015~f3ad35e1a05a7da0\\v1239";
+        const std::wstring lists = saves + L"\\playthroughs", first = lists + L"\\1 - A Quiet Beginning 12%";
+        const std::vector<std::wstring> folders{saves};
+        const auto set_date = [](const std::wstring& path, unsigned long long when) {
+            const unsigned long long v = when * 10000000ull + 116444736000000000ull + 1234567ull;
+            const FILETIME f{static_cast<DWORD>(v & 0xFFFFFFFFull), static_cast<DWORD>(v >> 32)};
+            const HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, 7, nullptr, OPEN_EXISTING, 0, nullptr);
+            SetFileTime(h, nullptr, nullptr, &f);
+            CloseHandle(h);
+        };
+        const auto date_of = [](const std::wstring& path) {
+            WIN32_FILE_ATTRIBUTE_DATA a{};
+            GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a);
+            return (static_cast<unsigned long long>(a.ftLastWriteTime.dwHighDateTime) << 32) | a.ftLastWriteTime.dwLowDateTime;
+        };
+        // A save: the data, the header (its time and title), the scene, how many, and the manifest with their names.
+        const auto put_save = [&](const std::wstring& container, unsigned version, unsigned long long when,
+                                  const std::wstring& words, char fill, std::size_t scene = 40) {
+            const std::wstring v = container + L"\\v" + std::to_wstring(version);
+            make_folders(v);
+            std::string header(296, '\0');
+            std::memcpy(&header[0x10], &when, 8);
+            for (std::size_t i = 0; i < words.size(); ++i) {
+                header[0x24 + i * 2] = static_cast<char>(words[i] & 0xFF);
+                header[0x25 + i * 2] = static_cast<char>(words[i] >> 8);
+            }
+            const std::string name = utf8(leaf(container)).substr(0, 8);
+            std::string manifest;
+            for (const std::string& s : {name, name, std::string("Save Game Data"), std::string("Save Game Header"),
+                                         std::string("VISE Street Scene")}) {
+                const uint32_t n = static_cast<uint32_t>(s.size());
+                manifest.append(reinterpret_cast<const char*>(&n), 4);
+                manifest += s;
+            }
+            write_file(v + L"\\0", std::string(1200 + version % 100, fill));
+            write_file(v + L"\\1", header);
+            write_file(v + L"\\2", std::string(scene, fill));
+            write_file(v + L"\\blobs", std::string("\3\0\0\0", 4));
+            write_file(v + L"\\manifest", manifest);
+            for (const wchar_t* f : {L"\\0", L"\\1", L"\\2", L"\\blobs", L"\\manifest"})
+                set_date(v + f, when);
+        };
+        // VODKA reading a container: the highest whole version is the save, and the ones below it go (0: none).
+        const auto vodka_reads = [&](const std::wstring& container) {
+            const unsigned long save = read_story_save(container).version;
+            for (const std::wstring& v : subfolders(container)) {
+                if (version_of(v) && version_of(v) < save)
+                    remove_folder(container + L"\\" + v);
+            }
+            return save;
+        };
+        // The game's next autosave: a new version, the last one dropped.
+        const auto game_autosaves = [&](unsigned version, unsigned long long when, char fill) {
+            put_save(autosave, version, when, L"(Autosave) Side Door", fill);
+            vodka_reads(autosave);
+        };
+        const auto versions = [&] {   // the autosave's, and whatever else is in its folder
+            std::vector<std::wstring> out;
+            for (const auto& e : list_folder(autosave))
+                out.push_back(e.first);
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto in_folder = [&](const std::wstring& folder) {
+            std::vector<std::wstring> out = subfolders(folder);
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto ignored_now = [&] { return in_folder(ignored); };
+        using Names = std::vector<std::wstring>;
+        const unsigned long long clock = unix_now(), started = clock - 3600, before_run = started - 600;
+        // The saves as a run starts: one by hand, the autosave, and Start Menu's playthrough.
+        const auto fresh = [&] {
+            remove_folder(data);
+            put_save(by_hand, 8, started - 2 * 86400, L"A Quiet Beginning", 'm');
+            put_save(autosave, 1239, before_run, L"(Autosave) A Quiet Beginning", 'a');
+            make_folders(first);
+            write_file(lists + L"\\playthroughs.ini", "[state]\r\ncurrent=1\r\npicked=1\r\nnext=3\r\nfolders=named\r\n\r\n"
+                                                      "[1]\r\nname=Main\r\n[2]\r\nname=Other\r\n");
+            write_file(first + L"\\progress.ini", "[progress]\r\npercent=12.12\r\n");
+        };
+        // The autosave from before the run is the save, as version `n`: whole, its files and their dates as they were.
+        const auto is_back = [&](unsigned long n) {
+            const std::wstring v = autosave + L"\\v" + std::to_wstring(n);
+            const StorySave s = read_story_save(autosave);
+            return s.version == n && s.when == before_run && s.title == "(Autosave) A Quiet Beginning" &&
+                   list_folder(v).size() == 5 && file_text(v + L"\\0") == std::string(1239, 'a') &&
+                   file_text(v + L"\\2") == std::string(40, 'a') && file_text(v + L"\\blobs") == std::string("\3\0\0\0", 4) &&
+                   date_of(v + L"\\manifest") == before_run * 10000000ull + 116444736000000000ull + 1234567ull &&
+                   !path_exists(autosave + L"\\ManageMods");
+        };
+        const auto half = [&] { return file_text(first + L"\\progress.ini") == "[progress]\r\npercent=12.12\r\n"; };
+        const auto more = [&] { write_file(first + L"\\progress.ini", "[progress]\r\npercent=51.30\r\n"); };
+        const std::string was = when_words(before_run, clock);
+        std::string log;
+        bool failed = false;
+
+        fresh();
+        const StorySave read = read_story_save(autosave);
+        check(read.version == 1239 && read.when == before_run && read.title == "(Autosave) A Quiet Beginning" &&
+                  save_words(read, clock) == "SARC0015~f3ad35e1a05a7da0 v1239 (" + was + ")",
+              "3.7.0: a story save as VODKA keeps it: its version, when it was made, its title");
+        make_folders(autosave + L"\\v1250");                                        // empty
+        make_folders(autosave + L"\\v1251.new");                                    // half written
+        put_save(autosave, 1252, clock, L"(Autosave) Side Door", 'x');              // its manifest cut
+        write_file(autosave + L"\\v1252\\manifest", file_text(autosave + L"\\v1252\\manifest").substr(0, 50));
+        put_save(autosave, 1253, clock, L"(Autosave) Side Door", 'x');              // a file gone
+        DeleteFileW((autosave + L"\\v1253\\2").c_str());
+        put_save(autosave, 1254, clock, L"(Autosave) Side Door", 'x');              // its manifest cut between two names
+        write_file(autosave + L"\\v1254\\manifest", file_text(autosave + L"\\v1254\\manifest").substr(0, 62));
+        check(read_story_save(autosave).version == 1239, "3.7.0: ... a version that isn't whole isn't one, by VODKA's own rules");
+        DeleteFileW((autosave + L"\\v1254\\blobs").c_str());
+        check(read_story_save(autosave).version == 1254, "3.7.0: ... (without its count, as VODKA once wrote them, that one is)");
+        check(autosave_name(L"SARC0015~f3ad35e1a05a7da0") && autosave_name(L"sarc0015") && !autosave_name(L"SARC0014~a") &&
+                  !autosave_name(L"SARC00150~a") && !autosave_name(L"SARC0000~f3a9b4e1a0576c96") &&
+                  !autosave_name(L"SARC0015~f3ad35e1a05a7da0.gone"),
+              "3.7.0: the autosave's container by its name");
+        check(container_name(kAutosave) && container_name(L"Player~333dc56ddffd8ea0") && !container_name(L"SARC0015") &&
+                  !container_name(L"SARC0015~f3ad35e1a05a7da") && !container_name(L"SARC0015~f3ad35e1a05a7dag") &&
+                  !container_name(L"SARC0015~f3ad35e1a05a7da0.gone") && !container_name(L""),
+              "3.7.0: VODKA's containers by their names, not the ones it has deleted");
+        fresh();
+        const std::wstring other = data + L"\\4D5307E6\\saves";   // another title's, listed first, with an autosave too
+        put_save(other + L"\\0009000000000001\\00000000-0000-0000-0000-00004d5307e6\\SARC0015~f3ad35e1a05a7da0", 9, clock,
+                 L"(Autosave) Elsewhere", 'e');
+        check(lower(game_saves_folder({other, saves})) == lower(game) && game_saves_folder({other}).empty() &&
+                  game_saves_folder({}).empty() && lower(our_folder(game)) == lower(home),
+              "3.7.0: the game's own saves folder among the titles'");
+        make_folders(game + L"\\SARC0003~f3a9b7e1a0577baf.gone\\v1");
+        check(story_saves(game).size() == 2 && autosave_of(story_saves(game)).version == 1239,
+              "3.7.0: its saves, and the autosave among them; not one VODKA has deleted");
+        check(current_playthrough(saves) == 1 && lower(playthrough_progress(saves, 1)) == lower(first + L"\\progress.ini") &&
+                  playthrough_progress(saves, 2).empty() && playthrough_progress(saves, 0).empty(),
+              "3.7.0: Start Menu's current playthrough and its story %");
+        make_folders(lists + L"\\1");
+        check(playthrough_progress(saves, 1).empty(), "3.7.0: ... two folders with its number: none is taken");
+        {
+            const std::wstring a = data + L"\\a", b = data + L"\\b";
+            write_file(a + L"\\0", "one");   // (no folder yet: nothing)
+            make_folders(a);
+            check(files_mark(a) == 0 && files_mark(b) == 0, "3.7.0: what is in a version: nothing there: 0");
+            write_file(a + L"\\0", "one");
+            write_file(a + L"\\1", "");
+            std::string why;
+            const bool copied = copy_files(a, b, true, why);
+            const unsigned long long mark = files_mark(a);
+            const bool like = files_mark(b) == mark && mark != 0;
+            write_file(b + L"\\0", "onf");
+            const bool other_byte = files_mark(b) != mark;
+            write_file(b + L"\\0", "one");
+            MoveFileExW((b + L"\\1").c_str(), (b + L"\\2").c_str(), 0);
+            const bool other_name = files_mark(b) != mark;
+            std::string again;
+            check(copied && like && other_byte && other_name && !copy_files(a, b, true, again) &&
+                      again == "a file of it couldn't be copied (Windows error 80)" && !copy_files(a + L"\\c", b, true, again) &&
+                      again == "it isn't there, or can't be read",
+                  "3.7.0: ... the same for a copy, another for one byte or name; a copy never writes over a file");
+        }
+
+        // As the run starts.
+        fresh();
+        check(finish_quit(folders, failed).empty() && !failed, "3.7.0: no Quit without saving before: nothing to finish");
+        const RunStart start = look_at_start(folders, started);
+        check(start.why.empty() && start.autosave.version == 1239 && start.autosave.when == before_run &&
+                  start.playthrough == 1 && start.progress == "[progress]\r\npercent=12.12\r\n" &&
+                  lower(start.game) == lower(game) && lower(start.home) == lower(home),
+              "3.7.0: as the run starts: the autosave there is, the playthrough and its %");
+        check(file_text(copy + L"\\0") == std::string(1239, 'a') && list_folder(copy).size() == 5 &&
+                  date_of(copy + L"\\manifest") == date_of(autosave + L"\\v1239\\manifest") && start.mark == files_mark(copy) &&
+                  start.mark && is_back(1239) && versions() == Names{L"v1239"},
+              "3.7.0: ... it is copied, its files' dates too, and stays where it is");
+
+        // No autosave yet in this run.
+        RunNow run = look_now(start, started);
+        QuitPopup said;
+        said.stage = kQuitAsk;
+        say_saves(said, run, clock);
+        check(run.why.empty() && run.known && !run.made && run.back.version == 1239 && !said.ignore &&
+                  said.unsaved_does == "Closes the game now: back to your save from " + was + "." && said.anyway_does.empty() && said.closing == "The game will not be saved.",
+              "3.7.0: no autosave in this run yet: the popup says which save you go back to");
+        check(ignore_this_run(start, started, log) == kIgnoredNow && log == "the game made no autosave in this run" && is_back(1239) &&
+                  versions() == Names{L"v1239"} && ignored_now().empty() && ini_value(file_text(note), "done") == "1",
+              "3.7.0: ... Quit without saving: nothing to ignore, nothing changed, noted");
+        game_autosaves(1240, unix_now() + 1, 'z');
+        std::string finished = finish_quit(folders, failed);
+        check(!failed && finished.find("Quit without saving, last time: the game made one more autosave while it closed; that run's "
+                                       "autosaves are ignored: the last one, SARC0015~f3ad35e1a05a7da0 v1240 (") == 0 &&
+                  is_back(1241) && ignored_now().size() == 1 && !path_exists(note),
+              "3.7.0: ... the run's first one made as the game closed is ignored at the next start");
+
+        // The game autosaves, twice.
+        fresh();
+        const RunStart s1 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        game_autosaves(1241, clock - 120, 'c');
+        more();
+        const std::string last_at = when_words(clock - 120, clock);
+        run = look_now(s1, started);
+        say_saves(said, run, clock);
+        check(run.why.empty() && run.known && run.made && run.last.version == 1241 && run.back.version == 1239 && !run.by_hand &&
+                  said.ignore &&
+                  quit_button_words(said, kButtonQuitUnsaved) ==
+                      "Ignores this run's autosaves: back to your save from " + was + "." &&
+                  quit_button_words(said, kButtonQuitAnyway) == "Closes the game now and keeps the last autosave (" + last_at + ").",
+              "3.7.0: the game has autosaved: the popup says they are ignored, and which save you go back to");
+        QuitPopup refused;
+        refused.stage = kQuitRefused;
+        say_saves(refused, run, clock);
+        check(refused.ignore && quit_button_words(refused, kButtonQuitUnsaved) ==
+                                    "Ignores this run's autosaves: back to your save from " + was + ".",
+              "3.7.0: ... where the game can't save, Quit without saving says it all");
+        check(saves_said(run, clock) == "this run's last autosave SARC0015~f3ad35e1a05a7da0 v1241 (" + last_at +
+                                          "); without this run's the newest save is SARC0015~f3ad35e1a05a7da0 v1239 (" + was + ")",
+              "3.7.0: ... and the log");
+        check(ignore_this_run(s1, started, log) == kIgnoredNow && is_back(1242),
+              "3.7.0: Quit without saving: the autosave from before the run is the save again, whole, its date too");
+        check(versions() == Names{L"v1241", L"v1242"} && file_text(autosave + L"\\v1241\\0") == std::string(1241, 'c'),
+              "3.7.0: ... as VODKA makes a save: a new version beside the last one, which isn't touched");
+        const Names put_aside = ignored_now();
+        check(put_aside.size() == 1 && put_aside[0].size() == 19 + 10 && put_aside[0].substr(19) == L" Side Door" &&
+                  read_story_save(ignored + L"\\" + put_aside[0] + L"\\SARC0015~f3ad35e1a05a7da0").version == 1241 &&
+                  file_text(ignored + L"\\" + put_aside[0] + L"\\SARC0015~f3ad35e1a05a7da0\\v1241\\0") == std::string(1241, 'c'),
+              "3.7.0: ... a copy of the run's last one is kept, whole, named by its time and mission");
+        check(log.find("this run's autosaves are ignored: the last one, SARC0015~f3ad35e1a05a7da0 v1241 (") == 0 &&
+                  log.find("the one from before it is back: SARC0015~f3ad35e1a05a7da0 v1242 (" + was + ")") != std::string::npos &&
+                  log.find("Start Menu's % is as it was too") != std::string::npos,
+              "3.7.0: ... the log says so");
+        check(half() && read_story_save(by_hand).version == 8, "3.7.0: ... Start Menu's % goes back with it; the save by hand stays");
+        const std::string noted = file_text(note);
+        check(ini_value(noted, "container") == "SARC0015~f3ad35e1a05a7da0" && ini_value(noted, "done") == "1" &&
+                  ini_value(noted, "last_time") == std::to_string(clock - 120) && ini_value(noted, "start_version") == "1239" &&
+                  ini_value(noted, "start_time") == std::to_string(before_run) && ini_value(noted, "by_hand") == "0" &&
+                  ini_value(noted, "start_mark") == std::to_string(s1.mark) && ini_value(noted, "playthrough") == "1",
+              "3.7.0: ... and a note for the next start");
+        check(vodka_reads(autosave) == 1242 && versions() == Names{L"v1242"} && is_back(1242),
+              "3.7.0: ... VODKA reads it: that is the save, and the run's goes");
+
+        // The game didn't close: pressed again, and once more after another autosave.
+        run = look_now(s1, started);
+        say_saves(said, run, clock);
+        check(!run.made && run.back.version == 1242 && !said.ignore &&
+                  said.unsaved_does == "Closes the game now: back to your save from " + was + ".",
+              "3.7.0: the game didn't close, picked again: the save to go back to is there already");
+        check(ignore_this_run(s1, started, log) == kIgnoredNow && log == "the game made no autosave in this run" && is_back(1242) &&
+                  ignored_now().size() == 1 && ini_value(file_text(note), "done") == "1",
+              "3.7.0: ... pressed again: nothing more to ignore");
+        game_autosaves(1243, unix_now() + 2, 'z');   // as it closes, after that second press
+        finished = finish_quit(folders, failed);
+        check(!failed && finished.find("the game made one more autosave while it closed") != std::string::npos && is_back(1244) &&
+                  ignored_now().size() == 2 && !path_exists(note),
+              "3.7.0: ... one more made as it closed then is ignored at the next start");
+        game_autosaves(1245, clock - 60, 'd');
+        check(ignore_this_run(s1, started, log) == kIgnoredNow && is_back(1246) && ignored_now().size() == 3,
+              "3.7.0: ... and one made after the game went on, at the next press");
+
+        // The next start.
+        check(finish_quit(folders, failed).empty() && !failed && is_back(1246) && !path_exists(note) && ignored_now().size() == 3,
+              "3.7.0: the next start: all as it should be: nothing done, the note gone");
+        const auto quit_unsaved = [&] {   // a run with one autosave, quit without saving
+            fresh();
+            const RunStart s = look_at_start(folders, started);
+            game_autosaves(1240, clock - 200, 'b');
+            return ignore_this_run(s, started, log) == kIgnoredNow && is_back(1241);
+        };
+        check(quit_unsaved(), "3.7.0: another run, quit without saving");
+        game_autosaves(1242, unix_now() + 2, 'z');   // the game's own, as it closed
+        more();
+        finished = finish_quit(folders, failed);
+        check(!failed && finished.find("Quit without saving, last time: the game made one more autosave while it closed; that run's "
+                                       "autosaves are ignored") == 0 &&
+                  is_back(1243) && !path_exists(note) && ignored_now().size() == 2 && half() &&
+                  finished.find("Start Menu's % is as it was too") != std::string::npos,
+              "3.7.0: the next start: one the game made while it closed is ignored too, Start Menu's % with it");
+        check(quit_unsaved(), "3.7.0: another run, quit without saving");
+        game_autosaves(1242, clock - 200, 'b');   // put back by hand: the one that was ignored
+        check(finish_quit(folders, failed).empty() && !failed && read_story_save(autosave).version == 1242 && !path_exists(note),
+              "3.7.0: the next start: an ignored one the player has put back by hand stays");
+        check(quit_unsaved(), "3.7.0: another run, quit without saving");
+        game_autosaves(1242, unix_now() + 600, 'z');   // a run without Manage Mods in between
+        check(finish_quit(folders, failed).empty() && !failed && read_story_save(autosave).version == 1242 && !path_exists(note) &&
+                  in_folder(not_back).empty(),
+              "3.7.0: the next start: a later run's autosave stays");
+        check(quit_unsaved(), "3.7.0: another run, quit without saving");
+        remove_folder(autosave);   // the player has deleted it
+        check(finish_quit(folders, failed).empty() && !failed && !path_exists(autosave) && !path_exists(note),
+              "3.7.0: the next start: an autosave the player has deleted since stays deleted");
+        check(quit_unsaved(), "3.7.0: another run, quit without saving");
+        game_autosaves(1242, unix_now() + 2, 'z');
+        write_file(lists + L"\\playthroughs.ini", "[state]\r\ncurrent=2\r\n");
+        check(finish_quit(folders, failed).empty() && !failed && read_story_save(autosave).version == 1242 && !path_exists(note),
+              "3.7.0: the next start: another playthrough's saves aren't touched");
+        // The game didn't close, and the player quits another way after all: the note goes.
+        fresh();
+        const RunStart s0 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        check(ignore_this_run(s0, started, log) == kIgnoredNow && path_exists(note), "3.7.0: another run, quit without saving");
+        drop_quit_note(s0);
+        game_autosaves(1242, unix_now() + 2, 's');
+        check(!path_exists(note) && finish_quit(folders, failed).empty() && read_story_save(autosave).version == 1242,
+              "3.7.0: ... the note dropped (Save & Quit, Quit anyway): the next start leaves the save alone");
+        drop_quit_note(RunStart{});
+
+        // Saved by hand in the run: that one stays the newest.
+        fresh();
+        RunStart s2 = look_at_start(folders, started);
+        put_save(by_hand, 9, clock - 300, L"Side Door", 'n');
+        game_autosaves(1240, clock - 200, 'b');
+        more();
+        run = look_now(s2, started);
+        say_saves(said, run, clock);
+        check(run.by_hand && run.back.version == 9 &&
+                  said.unsaved_does ==
+                      "Ignores this run's autosaves: back to the save you made " + when_words(clock - 300, clock) + ".",
+              "3.7.0: saved by hand in this run: the popup says you go back to that one");
+        check(ignore_this_run(s2, started, log) == kIgnoredNow && is_back(1241) && read_story_save(by_hand).version == 9 && !half() &&
+                  log.find("Start Menu's %") == std::string::npos && ini_value(file_text(note), "by_hand") == "1",
+              "3.7.0: ... Quit without saving: that save and its % stay, the autosave after it is ignored");
+        game_autosaves(1242, unix_now() + 2, 'z');
+        check(finish_quit(folders, failed).find("one more autosave") != std::string::npos && !failed && is_back(1243) && !half(),
+              "3.7.0: ... the same at the next start");
+
+        // A new story: no save at all before the run.
+        const auto new_story = [&] {
+            fresh();
+            remove_folder(by_hand);
+            remove_folder(autosave);
+            return look_at_start(folders, started);
+        };
+        RunStart s3 = new_story();
+        check(s3.why.empty() && s3.autosave.version == 0 && s3.copy.empty() && subfolders(at_start).empty(),
+              "3.7.0: a new story: no autosave from before the run");
+        game_autosaves(1, clock - 200, 'b');
+        run = look_now(s3, started);
+        say_saves(said, run, clock);
+        check(run.made && run.back.version == 0 && saves_said(run, clock).find("the newest save is none") != std::string::npos &&
+                  said.unsaved_does == "Ignores this run's autosaves: no older save, so the story starts over.",
+              "3.7.0: ... the popup says that the story starts over");
+        check(ignore_this_run(s3, started, log) == kIgnoredNow && !path_exists(autosave) && ignored_now().size() == 1 &&
+                  read_story_save(ignored + L"\\" + ignored_now()[0] + L"\\SARC0015~f3ad35e1a05a7da0").version == 1 &&
+                  log.find("there was none before it") != std::string::npos,
+              "3.7.0: ... Quit without saving: no autosave there, as before the run; a copy is kept");
+        check(path_exists(autosave + L".gone\\v1\\0") && story_saves(game).empty() && autosaves(folders).empty(),
+              "3.7.0: ... taken away as VODKA deletes a save, and no save any more");
+        check(finish_quit(folders, failed).empty() && !failed && !path_exists(autosave) && !path_exists(note),
+              "3.7.0: ... the next start: right as it is");
+        game_autosaves(1, clock - 100, 'c');   // the game went on after all, and VODKA hasn't looked yet
+        check(ignore_this_run(s3, started, log) == kIgnoredNow && !path_exists(autosave) && ignored_now().size() == 2 &&
+                  file_text(autosave + L".gone\\v1\\0") == std::string(1201, 'c'),
+              "3.7.0: ... again, with the last one taken away still there");
+        s3 = new_story();
+        game_autosaves(1, clock - 200, 'b');
+        HANDLE open = CreateFileW((autosave + L"\\v1\\0").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(ignore_this_run(s3, started, log) == kIgnoredNextStart && read_story_save(autosave).version == 1 && ignored_now().empty() &&
+                  ini_value(file_text(note), "done") == "0" &&
+                  log.find("this run's autosaves couldn't be ignored now, tried again when the game starts next: Windows refused "
+                           "it (error ") == 0,
+              "3.7.0: ... a file of it is open elsewhere: it stays, noted for the next start");
+        finished = finish_quit(folders, failed);
+        check(failed && finished.find("Quit without saving, last time: that run's autosaves couldn't be ignored: Windows refused it "
+                                      "(error ") == 0 &&
+                  read_story_save(autosave).version == 1 && !path_exists(note) && in_folder(not_back).empty(),
+              "3.7.0: ... still open then: it stays, and the log says so");
+        CloseHandle(open);
+        write_quit_note(s3, read_story_save(autosave), false, false);
+        finished = finish_quit(folders, failed);
+        check(!failed && finished.find("Quit without saving, last time: finished now; that run's autosaves are ignored") == 0 &&
+                  !path_exists(autosave) && ignored_now().size() == 1 && !path_exists(note),
+              "3.7.0: ... closed by then: the next start does it");
+        s3 = new_story();
+        check(ignore_this_run(s3, started, log) == kIgnoredNow && log == "the game made no autosave in this run" &&
+                  ini_value(file_text(note), "container") == "SARC0015~f3ad35e1a05a7da0" && !path_exists(autosave),
+              "3.7.0: ... Quit without saving before the first autosave: noted");
+        game_autosaves(1, unix_now() + 1, 'z');
+        check(finish_quit(folders, failed).find("one more autosave while it closed") != std::string::npos && !failed &&
+                  !path_exists(autosave) && ignored_now().size() == 1,
+              "3.7.0: ... the first one made as the game closed is ignored at the next start");
+        s3 = new_story();
+        check(ignore_this_run(s3, started, log) == kIgnoredNow, "3.7.0: ... Quit without saving once more");
+        put_save(autosave, 70, before_run, L"(Autosave) A Quiet Beginning", 'k');   // an older one, put there by the player
+        check(finish_quit(folders, failed).empty() && !failed && read_story_save(autosave).version == 70,
+              "3.7.0: ... an older autosave the player puts there meanwhile stays");
+
+        // When this run's can't be told from the ones before.
+        fresh();
+        put_save(autosave, 1240, started, L"(Autosave) A Quiet Beginning", 'b');
+        RunStart s4 = look_at_start(folders, started);
+        run = look_now(s4, started);
+        said = {};
+        said.stage = kQuitAsk;
+        say_saves(said, run, clock);
+        check(s4.why == "the game had made an autosave before it could be looked at" && !said.ignore &&
+                  said.unsaved_does == "Closes the game now: back to the last autosave (" + when_words(started, clock) + ")." &&
+                  saves_said(run, clock) == "this run's autosaves can't be ignored: " + s4.why,
+              "3.7.0: an autosave made before the first look: not ignored, and the popup says so");
+        check(ignore_this_run(s4, started, log) == kNotIgnored && read_story_save(autosave).version == 1240 && ignored_now().empty() &&
+                  !path_exists(note) && log == "this run's autosaves stay: " + s4.why,
+              "3.7.0: ... Quit without saving leaves it");
+        fresh();
+        DeleteFileW((autosave + L"\\v1239\\manifest").c_str());
+        s4 = look_at_start(folders, started);
+        run = look_now(s4, started);
+        said = {};
+        said.stage = kQuitAsk;
+        say_saves(said, run, clock);
+        check(s4.why == "the autosave there was as the game started can't be read" && !run.known && !said.ignore &&
+                  said.unsaved_does == QuitPopup{}.unsaved_does,
+              "3.7.0: an autosave that can't be read: not touched, 3.6.0's words");
+        s4 = look_at_start({data + L"\\nothing"}, started);
+        run = look_now(s4, started);
+        check(s4.why == "the game's saves folder wasn't found" && !run.known && ignore_this_run(s4, started, log) == kNotIgnored &&
+                  look_at_start({}, started).why == s4.why && !path_exists(data + L"\\ManageMods"),
+              "3.7.0: no saves folder: nothing done");
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        write_file(lists + L"\\playthroughs.ini", "[state]\r\ncurrent=2\r\n");
+        run = look_now(s4, started);
+        check(run.why == "the playthrough has changed since the game started" && ignore_this_run(s4, started, log) == kNotIgnored &&
+                  read_story_save(autosave).version == 1240,
+              "3.7.0: another playthrough than at the start: not touched");
+        check(!RunStart{}.why.empty() && ignore_this_run(RunStart{}, started, log) == kNotIgnored, "3.7.0: never looked at: nothing done");
+
+        // Something has the run's autosave open: the one from before comes back all the same.
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        open = CreateFileW((autosave + L"\\v1240\\0").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(ignore_this_run(s4, started, log) == kIgnoredNow && is_back(1241) && ignored_now().size() == 1 && half(),
+              "3.7.0: a file of the run's autosave is open elsewhere: the one from before is the save again all the same");
+        CloseHandle(open);
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        open = CreateFileW((autosave + L"\\v1240\\0").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(ignore_this_run(s4, started, log) == kIgnoredNow && is_back(1241) && ignored_now().empty() &&
+                  log.find(", couldn't be copied: a file of it couldn't be copied (Windows error 32); the one from before it is back") !=
+                      std::string::npos,
+              "3.7.0: ... and when nothing else may read it: only the copy of it isn't kept, and the log says so");
+        CloseHandle(open);
+        // A number that is taken: by a version cut short, by a file.
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        make_folders(autosave + L"\\v1241");
+        write_file(autosave + L"\\v1244", "x");
+        check(ignore_this_run(s4, started, log) == kIgnoredNow && is_back(1245) &&
+                  versions() == Names{L"v1240", L"v1241", L"v1244", L"v1245"},
+              "3.7.0: it takes a number above every one there, as VODKA counts them");
+        // The autosave is gone (deleted in the game's own menu, say).
+        fresh();
+        s4 = look_at_start(folders, started);
+        remove_folder(autosave);
+        check(ignore_this_run(s4, started, log) == kIgnoredNow && is_back(1) && log.find("there was no autosave any more; the one from before it "
+                                                                         "is back") == 0,
+              "3.7.0: the autosave gone in this run: the one from before is the save again");
+
+        // The copy from before the run can't be read as the player quits.
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        more();
+        open = CreateFileW((copy + L"\\0").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(ignore_this_run(s4, started, log) == kIgnoredNextStart && read_story_save(autosave).version == 1240 && versions() == Names{L"v1240"} &&
+                  ignored_now().empty() && !half() && ini_value(file_text(note), "done") == "0" &&
+                  log == "this run's autosaves couldn't be ignored now, tried again when the game starts next: a file of it "
+                         "couldn't be copied (Windows error 32)",
+              "3.7.0: the copy from before the run can't be read: the autosave stays as it is, noted for the next start");
+        CloseHandle(open);
+        finished = finish_quit(folders, failed);
+        check(!failed && finished.find("Quit without saving, last time: finished now; that run's autosaves are ignored") == 0 &&
+                  is_back(1241) && ignored_now().size() == 1 && !path_exists(note) && half(),
+              "3.7.0: ... the next start does it, Start Menu's % with it");
+        // Still not then: the copy is kept where the run's start doesn't drop it.
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        write_file(copy + L"\\0", std::string(1239, 'q'));   // damaged
+        check(ignore_this_run(s4, started, log) == kIgnoredNextStart && read_story_save(autosave).version == 1240 && versions() == Names{L"v1240"} &&
+                  log.find("tried again when the game starts next: it isn't as it was when the game started") != std::string::npos,
+              "3.7.0: the copy from before the run isn't as it was: it isn't put in");
+        finished = finish_quit(folders, failed);
+        Names kept = in_folder(not_back);
+        check(failed && read_story_save(autosave).version == 1240 && versions() == Names{L"v1240"} && kept.size() == 1 &&
+                  kept[0].substr(19) == L" A Quiet Beginning" &&
+                  file_text(not_back + L"\\" + kept[0] + L"\\SARC0015~f3ad35e1a05a7da0\\v1239\\0") == std::string(1239, 'q') &&
+                  finished == "Quit without saving, last time: that run's autosaves couldn't be ignored: it isn't as it was when the "
+                              "game started; the autosave from before that run is kept in " + utf8(not_back + L"\\" + kept[0]) &&
+                  !path_exists(note),
+              "3.7.0: ... nor at the next start: it is kept in a folder of its own, and the log says where");
+        s4 = look_at_start(folders, clock);
+        check(s4.why.empty() && s4.autosave.version == 1240 && in_folder(not_back) == kept, "3.7.0: ... and the run starts as any");
+        // It can't even be moved there: it stays, and this run's start leaves it alone.
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        open = CreateFileW((copy + L"\\0").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(ignore_this_run(s4, started, log) == kIgnoredNextStart, "3.7.0: the copy can't be read as the player quits");
+        finished = finish_quit(folders, failed);
+        const RunStart waiting = look_at_start(folders, clock);
+        run = look_now(waiting, clock);
+        drop_quit_note(waiting);   // Save & Quit, or Quit anyway, in that run
+        check(failed && finished.find("the autosave from before that run is kept in " + utf8(at_start)) != std::string::npos &&
+                  path_exists(note) && in_folder(not_back).empty() && list_folder(copy).size() == 5 &&
+                  waiting.why == "the autosave from before an earlier run is still waiting in " + utf8(at_start) &&
+                  ignore_this_run(waiting, clock, log) == kNotIgnored && run.why == waiting.why && path_exists(note),
+              "3.7.0: ... nor at the next start, nor moved: it stays where it is, and nothing drops it");
+        QuitPopup plain;
+        say_saves(plain, run, clock);
+        check(!run.known && !plain.ignore && plain.unsaved_does == QuitPopup{}.unsaved_does,
+              "3.7.0: ... which save comes next isn't told in that run: 3.6.0's words");
+        CloseHandle(open);
+        game_autosaves(1241, unix_now() + 600, 'c');
+        finished = finish_quit(folders, failed);
+        kept = in_folder(not_back);
+        check(failed && kept.size() == 1 && read_story_save(autosave).version == 1241 && !path_exists(note) &&
+                  file_text(not_back + L"\\" + kept[0] + L"\\SARC0015~f3ad35e1a05a7da0\\v1239\\0") == std::string(1239, 'a') &&
+                  finished == "Quit without saving, last time: the autosave from before that run wasn't put back: the game has "
+                              "autosaved since; it is kept in " + utf8(not_back + L"\\" + kept[0]),
+              "3.7.0: ... the start after that keeps it in a folder of its own; the player's newer autosave stays");
+        // A note that says nothing (the PC went off as it was written): the copy is kept too.
+        fresh();
+        s4 = look_at_start(folders, started);
+        write_file(note, "");
+        finished = finish_quit(folders, failed);
+        check(failed && in_folder(not_back).size() == 1 && !path_exists(note) && is_back(1239) &&
+                  finished.find("wasn't put back: it can't be told which save it belongs to; it is kept in ") != std::string::npos,
+              "3.7.0: a note that can't be read: the copy is kept, the autosave stays");
+
+        // Cut short (the PC went off): while the one from before was being written ...
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        write_quit_note(s4, read_story_save(autosave), false, false);
+        make_folders(autosave + L"\\ManageMods\\coming");
+        write_file(autosave + L"\\ManageMods\\coming\\0", "half of i");
+        check(read_story_save(autosave).version == 1240, "3.7.0: (cut short: half of the one from before written)");
+        finished = finish_quit(folders, failed);
+        check(!failed && finished.find("Quit without saving, last time: finished now; ") == 0 && is_back(1241) && !path_exists(note),
+              "3.7.0: cut short while it was written: the next start does it");
+        // ... and right after it was in its place.
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        const StorySave seen = read_story_save(autosave);
+        check(ignore_this_run(s4, started, log) == kIgnoredNow && is_back(1241), "3.7.0: another run, quit without saving");
+        write_quit_note(s4, seen, false, false);
+        check(finish_quit(folders, failed).empty() && !failed && is_back(1241) && ignored_now().size() == 1 && !path_exists(note),
+              "3.7.0: cut short right after it was in its place: nothing more to do");
+        write_quit_note(s4, seen, false, false);
+        more();
+        check(finish_quit(folders, failed) == "Quit without saving, last time: Start Menu's % is as it was too now" && !failed &&
+                  half() && is_back(1241) && !path_exists(note),
+              "3.7.0: ... but Start Menu's % before it was put back: the next start does that");
+        write_quit_note(s4, seen, true, false);
+        more();
+        check(finish_quit(folders, failed).empty() && !failed && !half() && !path_exists(note),
+              "3.7.0: ... not when the next start goes on from a save made by hand in the run");
+        // ... and while the run's last one was being kept: no half one under a real one's name.
+        fresh();
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        write_quit_note(s4, read_story_save(autosave), false, false);
+        make_folders(ignored + L"\\coming\\SARC0015~f3ad35e1a05a7da0\\v1240");
+        write_file(ignored + L"\\coming\\SARC0015~f3ad35e1a05a7da0\\v1240\\0", "ha");
+        finished = finish_quit(folders, failed);
+        kept = ignored_now();
+        check(!failed && is_back(1241) && kept.size() == 1 && kept[0].substr(19) == L" Side Door" &&
+                  file_text(ignored + L"\\" + kept[0] + L"\\SARC0015~f3ad35e1a05a7da0\\v1240\\0") == std::string(1240, 'b'),
+              "3.7.0: cut short while the run's last one was kept: no half one there, the next start keeps it whole");
+        // Windows refuses to put it in its place (something opens the copy coming back).
+        fresh();
+        put_save(autosave, 1239, before_run, L"(Autosave) A Quiet Beginning", 'a', 32u << 20);
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        {
+            std::atomic<bool> stop{false};
+            std::atomic<HANDLE> held{INVALID_HANDLE_VALUE};
+            std::string note_then;
+            std::thread opener([&] {
+                const std::wstring file = autosave + L"\\ManageMods\\coming\\1";
+                while (!stop && held == INVALID_HANDLE_VALUE)
+                    held = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+                note_then = file_text(note);
+            });
+            const Ignored what = ignore_this_run(s4, started, log);
+            stop = true;
+            opener.join();
+            check(held != INVALID_HANDLE_VALUE && what == kIgnoredNextStart && read_story_save(autosave).version == 1240 &&
+                      file_text(autosave + L"\\v1240\\0") == std::string(1240, 'b') && ignored_now().empty() &&
+                      log.find("tried again when the game starts next: Windows refused it (error ") != std::string::npos,
+                  "3.7.0: it can't be put in its place: the run's autosave is the save as it was");
+            check(ini_value(note_then, "done") == "0" && ini_value(note_then, "last_time") == std::to_string(clock - 200),
+                  "3.7.0: ... the note for the next start was there before the saves changed");
+            if (held != INVALID_HANDLE_VALUE)
+                CloseHandle(held);
+        }
+        check(finish_quit(folders, failed).find("finished now") != std::string::npos && !failed &&
+                  read_story_save(autosave).version == 1241 && read_story_save(autosave).when == before_run &&
+                  versions() == Names{L"v1240", L"v1241"},
+              "3.7.0: ... and the next start does it");
+        // It is let go of after a while, and the game has saved once more in between: the next number is counted anew.
+        fresh();
+        put_save(autosave, 1239, before_run, L"(Autosave) A Quiet Beginning", 'a', 32u << 20);
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        write_quit_note(s4, read_story_save(autosave), false, false);
+        {
+            std::atomic<bool> stop{false};
+            bool was_held = false;
+            std::thread opener([&] {
+                const std::wstring file = autosave + L"\\ManageMods\\coming\\1";
+                HANDLE open_now = INVALID_HANDLE_VALUE;
+                while (!stop && open_now == INVALID_HANDLE_VALUE)
+                    open_now = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0,
+                                           nullptr);
+                if (open_now == INVALID_HANDLE_VALUE)
+                    return;
+                Sleep(600);
+                put_save(autosave, 1241, clock, L"(Autosave) Side Door", 'c');
+                CloseHandle(open_now);
+                was_held = true;
+            });
+            finished = finish_quit(folders, failed);
+            stop = true;
+            opener.join();
+            check(was_held && !failed && finished.find("finished now; ") != std::string::npos &&
+                      read_story_save(autosave).version == 1242 && read_story_save(autosave).when == before_run &&
+                      versions() == Names{L"v1240", L"v1241", L"v1242"},
+                  "3.7.0: refused at first, tried until it works, above a version that came meanwhile");
+        }
+        // Neither can it be put in, nor can the next start be told: the copy is safe at once, and the popup promises nothing.
+        fresh();
+        s4 = look_at_start(folders, started);
+        check(ignore_this_run(s4, started, log) == kIgnoredNow && path_exists(note), "3.7.0: a note of an earlier press is there");
+        game_autosaves(1240, clock - 200, 'b');
+        write_file(copy + L"\\0", std::string(1239, 'q'));   // damaged
+        open = CreateFileW(note.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        const Ignored neither = ignore_this_run(s4, started, log);
+        kept = in_folder(not_back);
+        check(neither == kNotIgnored && read_story_save(autosave).version == 1240 && kept.size() == 1 && !path_exists(copy) &&
+                  file_text(not_back + L"\\" + kept[0] + L"\\SARC0015~f3ad35e1a05a7da0\\v1239\\0") == std::string(1239, 'q') &&
+                  log == "this run's autosaves couldn't be ignored: it isn't as it was when the game started; no note for the next "
+                         "start could be written; the autosave from before this run is kept in " + utf8(not_back + L"\\" + kept[0]),
+              "3.7.0: it can't be put back, nor the next start told: the copy gets a folder of its own at once");
+        CloseHandle(open);
+        finish_quit(folders, failed);
+        s4 = look_at_start(folders, clock);
+        check(s4.why.empty() && s4.autosave.version == 1240 && in_folder(not_back) == kept && versions() == Names{L"v1240"},
+              "3.7.0: ... the next start leaves it there, and the player goes on from the last autosave");
+
+        // The last 5 are kept; what isn't ours there stays.
+        fresh();
+        for (const wchar_t* f : {L"2026-01-01 10.00.00 A", L"2026-01-02 10.00.00 B", L"2026-01-03 10.00.00", L"2026-01-04 10.00.00 D",
+                                 L"2026-01-05 10.00.00 E", L"2026-01-06 10.00.00 F", L"my own", L"2026 notes"}) {
+            make_folders(ignored + L"\\" + f + L"\\SARC0015~x\\v1");
+            write_file(ignored + L"\\" + f + L"\\SARC0015~x\\v1\\0", "x");
+        }
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        check(ignore_this_run(s4, started, log) == kIgnoredNow && is_back(1241), "3.7.0: one more ignored");
+        kept = ignored_now();
+        check(kept.size() == 7 && kept[0] == L"2026 notes" && kept[1] == L"2026-01-03 10.00.00" && kept[4] == L"2026-01-06 10.00.00 F" &&
+                  kept[5].size() == 29 && kept[6] == L"my own",
+              "3.7.0: the last 5 ignored are kept, the older ones go; other folders there stay");
+        StorySave odd;
+        odd.when = before_run;
+        odd.title = "(Autosave) A: \"B\"/C? .. ";
+        check(dated_name(odd).substr(19) == L" A BC", "3.7.0: a mission's name as a folder's: only what Windows allows");
+        odd.title.clear();
+        check(dated_name(odd).size() == 19, "3.7.0: ... no title: its time alone");
+        // Our folder only: nothing else is ever deleted.
+        remove_tree(game);
+        remove_tree(autosave);
+        remove_tree(home);
+        check(path_exists(by_hand + L"\\v8\\0") && path_exists(autosave + L"\\v1241\\0") && path_exists(note),
+              "3.7.0: what deletes our copies deletes nothing outside our folder");
+        // None of our folder allowed: the copy can't be made.
+        fresh();
+        write_file(home, "a file where our folder goes");
+        s4 = look_at_start(folders, started);
+        game_autosaves(1240, clock - 200, 'b');
+        check(s4.why.find("the autosave from before it couldn't be copied: ") == 0 && ignore_this_run(s4, started, log) == kNotIgnored &&
+                  read_story_save(autosave).version == 1240,
+              "3.7.0: no room for our folder: the run's autosaves stay, and nothing else changes");
+        remove_folder(data);
+
+        // VODKA's data folder: beside vodka.exe when it is portable.
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        const std::wstring beside = parent(exe) + L"\\data";
+        const std::wstring was_data = env_var(L"LARP_DATA_DIR"), was_local = env_var(L"LOCALAPPDATA");
+        if (!path_exists(beside) && !path_exists(parent(exe) + L"\\.larp-root")) {
+            SetEnvironmentVariableW(L"LARP_DATA_DIR", nullptr);
+            SetEnvironmentVariableW(L"LOCALAPPDATA", (root + L"\\local").c_str());
+            make_folders(beside + L"\\7952987A\\saves");
+            make_folders(root + L"\\local\\larp\\data\\7952987A\\saves");
+            const std::vector<std::wstring> portable = saves_folders();
+            write_file(parent(exe) + L"\\.larp-root", "");
+            const std::vector<std::wstring> checkout = saves_folders();
+            DeleteFileW((parent(exe) + L"\\.larp-root").c_str());
+            check(portable == std::vector<std::wstring>{beside + L"\\7952987A\\saves"} &&
+                      checkout == std::vector<std::wstring>{root + L"\\local\\larp\\data\\7952987A\\saves"},
+                  "3.7.0: the saves of a portable VODKA (a data folder beside it); inside VODKA's sources that isn't one");
+            remove_folder(beside);
+            remove_folder(root + L"\\local");
+            SetEnvironmentVariableW(L"LOCALAPPDATA", was_local.empty() ? nullptr : was_local.c_str());
+            SetEnvironmentVariableW(L"LARP_DATA_DIR", was_data.empty() ? nullptr : was_data.c_str());
+        }
+    }
+
+    // --- 3.3.0: the key hints, VODKA's settings' box, Call for a Race's icon ---
     build_fixture();
     {
         check(ini_value("[picture]\n; keep\npanel_position = default\nmenu_scale = 110%\n", "menu_scale") == "110%" &&
@@ -17148,7 +23663,7 @@ int wmain(int argc, wchar_t** argv)
             ve.head = [](const std::wstring&, DWORD) { return std::string(); };
             ve.tail = [](const std::wstring& path, DWORD) {
                 return lower(path) == L"c:\\mods\\variableweather.log"
-                           ? std::string("[04:15:22.987] VarIable Weather Everywhere 0.1.1 loaded from C:\\mods\n")
+                           ? std::string("[12:00:00.000] VarIable Weather Everywhere 0.1.1 loaded from C:\\mods\n")
                            : std::string();
             };
             uint64_t size = 405504;
@@ -17356,7 +23871,7 @@ int wmain(int argc, wchar_t** argv)
             check(tp.mode == kList && tp.status == "It has no settings file the page can find.",
                   "a click on a greyed-out tab: why, and the info stays");
         }
-        // The hints name what is used now: the pad's buttons or the keyboard's.
+        // The hints name the keyboard's keys (3.8.0: never a controller's buttons).
         TestText gdi;
         TestCanvas canvas(1920, 1080);
         std::vector<std::string> drawn;
@@ -17372,22 +23887,12 @@ int wmain(int argc, wchar_t** argv)
         };
         Page dp = fresh_page(env);
         dp.mod = mod_index(dp, "VI-Presence");
-        dp.pad = false;
         PageLayout L = draw_page(rec, 1920, 1080, dp, now);
         check(has("Space") && has("Backspace") && !has("X") && !has("Y") && !has("B") && !has("GitHub") && !has_alt(L) &&
                   L.link.w > 0,
               "the keyboard and the mouse: Space and Backspace named, no GitHub button (its link is a click)");
         drawn.clear();
-        dp.pad = true;
-        L = draw_page(rec, 1920, 1080, dp, now);
-        check(has("X") && has("Y") && has("GitHub") && has("B") && !has("Space") && !has("Backspace") && has_alt(L),
-              "the pad: X, Y for GitHub and B named, none of the keyboard's");
-        drawn.clear();
         dp.mod = mod_index(dp, "Toasts");
-        L = draw_page(rec, 1920, 1080, dp, now);
-        check(has("A") && !has("Enter") && has("A opens its settings."), "the pad on a mod with settings: A opens them");
-        drawn.clear();
-        dp.pad = false;
         L = draw_page(rec, 1920, 1080, dp, now);
         check(has("Enter") && !has("A") && has("Enter or a click opens its settings."),
               "the keyboard on a mod with settings: Enter or a click opens them");
@@ -17397,13 +23902,8 @@ int wmain(int argc, wchar_t** argv)
         q.back_key = "Backspace";
         q.menu_key = "Esc";
         drawn.clear();
-        q.pad = true;
         draw_quit(rec, 1920, 1080, q, 100.0);
-        check(has("A") && has("B") && !has("Enter") && !has("Backspace"), "Save & Quit on the pad: A and B");
-        drawn.clear();
-        q.pad = false;
-        draw_quit(rec, 1920, 1080, q, 100.0);
-        check(has("Enter") && has("Backspace") && !has("A") && !has("B"), "Save & Quit on the keyboard: Enter and Backspace");
+        check(has("Save & Quit") && !has("Enter") && !has("Backspace") && !has("Choose"), "3.10.0: Quit's question names no keys");
     }
 
     // --- drawing ---
@@ -17465,10 +23965,6 @@ int wmain(int argc, wchar_t** argv)
             paint_one(list, size.w, size.h, std::wstring(L"list_") + size.name, true);
         }
         {
-            Page pad_list = base;
-            pad_list.mod = mod_index(pad_list, "VI-Presence");
-            pad_list.pad = true;
-            paint_one(pad_list, 1920, 1080, L"list_pad", true);
             // The tabs: Settings brighter under the mouse; greyed out for a
             // mod without settings; Info brighter under the mouse while the
             // settings are shown.
@@ -17642,17 +24138,24 @@ int wmain(int argc, wchar_t** argv)
                 bool in = L.window.w > 0.0 && inside(L.window, screen);
                 for (const Box& b : L.buttons)
                     in = in && inside(b, L.window);
-                for (const auto& hb : L.hint_boxes)
-                    in = in && inside(hb.first, L.window);
                 bool apart = true;
-                for (const Box& b : L.buttons) {
-                    for (const auto& hb : L.hint_boxes)
-                        apart = apart && !overlap(b, hb.first);
-                }
-                for (std::size_t i = 1; i < L.hint_boxes.size(); ++i)
-                    apart = apart && L.hint_boxes[i - 1].first.x + L.hint_boxes[i - 1].first.w <= L.hint_boxes[i].first.x + 1.0;
+                for (std::size_t i = 1; i < L.buttons.size(); ++i)
+                    apart = apart && L.buttons[i - 1].x + L.buttons[i - 1].w < L.buttons[i].x;
                 check(in, ("Save & Quit: the parts of " + utf8(name) + " where they belong").c_str());
-                check(apart, ("Save & Quit: the buttons and hints of " + utf8(name) + " apart").c_str());
+                const std::vector<QuitButton> named = quit_buttons(q);
+                bool fit = named.size() == L.buttons.size();
+                double least = 1e9;   // the room at either side of the widest label, in the popup's units
+                for (std::size_t i = 0; fit && i < named.size(); ++i) {
+                    float lw = 0.0f, lh = 0.0f;
+                    test_painter(canvas, gdi, false)
+                        .measure(quit_button_label(named[i]), static_cast<float>(kAskLabel * L.scale), VISE_TEXT_WEIGHT_SEMIBOLD, lw, lh);
+                    least = std::min(least, (L.buttons[i].w - lw) / 2 / L.scale);
+                    fit = lw > 0.0f && least >= 4;   // (Windows' own text is wider than the overlay's, by far at small sizes)
+                }
+                if (!fit)
+                    std::printf("  (%.1f at either side)\n", least);
+                check(fit, ("3.6.0: Save & Quit: the words of the buttons of " + utf8(name) + " fit them").c_str());
+                check(apart, ("Save & Quit: the buttons of " + utf8(name) + " apart").c_str());
                 check(save_png(factory.Get(), pictures + L"\\" + name + L".png", canvas.rgba, static_cast<UINT>(w),
                                static_cast<UINT>(h)),
                       ("Save & Quit: " + utf8(name) + " painted").c_str());
@@ -17662,20 +24165,66 @@ int wmain(int argc, wchar_t** argv)
             ask.stage = kQuitAsk;
             ask.since = 90.0;
             const QuitLayout al = paint_quit(ask, 1920, 1080, L"quit_ask", 100.0);
-            check(al.buttons.size() == 2 && al.hint_boxes.size() == 3, "Save & Quit: the question has two buttons, three hints");
+            check(al.buttons.size() == 3, "Save & Quit: the question has three buttons");
             ask.button = 1;
+            const QuitLayout al2 = paint_quit(ask, 1920, 1080, L"quit_ask_without_saving", 100.0);
+            // 3.10.0: small (the one before: 900 x 500), clear of the pause menu's panel (544 wide), still while the highlight moves.
+            check(al.window.w <= 560 && al.window.h <= 200 && al.window.x > 544 + 80 &&
+                      std::abs(al.window.x + al.window.w / 2 - 960) < 2 && std::abs(al.window.y + al.window.h / 2 - 540) < 2,
+                  "3.10.0: Quit's question is small, in the middle, clear of the pause menu's panel");
+            ask.button = 2;
+            const QuitLayout al3 = paint_quit(ask, 1920, 1080, L"quit_ask_cancel", 100.0);
+            check(al2.window.h == al.window.h && al3.window.h == al.window.h && al3.window.y == al.window.y &&
+                      al2.buttons.size() == 3 && al2.buttons[2].x == al.buttons[2].x,
+                  "3.10.0: ... and stays as it is while the highlight goes from button to button");
+            ask.button = 1;
+            for (const auto& [w, h] : {std::make_pair(1024, 768), std::make_pair(640, 480), std::make_pair(3440, 1440),
+                                       std::make_pair(3840, 2160)}) {
+                const QuitLayout o = paint_quit(ask, w, h, L"quit_size_" + std::to_wstring(w), 100.0);
+                check(o.window.x >= 8 && o.window.y >= 8 && o.window.w <= w - 16.0 && o.scale >= 0.79,
+                      "3.10.0: ... in any window, its words no smaller than in one 864 high");
+            }
+            // It names no keys: what it says, all of it.
+            const auto said_by = [&](const QuitPopup& q, double now) {
+                TestCanvas canvas(1920, 1080);
+                Painter paint = test_painter(canvas, gdi, false);
+                std::string all;
+                paint.text = [&all](double, double, const std::string& t, float, int32_t, Rgba) { all += t + "|"; };
+                draw_quit(paint, 1920.0f, 1080.0f, q, now);
+                return all;
+            };
+            ask.button = 0;
+            ask.back_key = "R";
+            const std::string first = said_by(ask, 100.0);
+            check(first == "QUIT THE GAME?|Save & Quit|Quit without saving|Cancel|Saves where you are, then closes the game.|",
+                  ("3.10.0: ... and says this, no keys: " + first).c_str());
+            QuitPopup still = ask;
+            still.stage = kQuitResuming;
+            still.since = 90.0;
+            const std::string open = said_by(still, 100.0);
+            check(open.find("(Esc)") != std::string::npos && open.find(" R.") != std::string::npos,
+                  ("3.10.0: ... but where the pause menu stays open, its words do: " + open).c_str());
+            ask.back_key = "Backspace";
+            ask.button = 1;
+            paint_quit(ask, 1280, 720, L"quit_ask_without_saving_720p", 100.0);
+            ask.button = 2;
             paint_quit(ask, 2560, 1080, L"quit_ask_cancel_ultrawide", 100.0);
             ask.button = 0;
-            // The mouse on it: over Cancel, a click on Save & Quit, the right button, a hint.
-            if (al.buttons.size() == 2 && al.hint_boxes.size() == 3) {
+            // The mouse on it: over Quit without saving and Cancel, a click on each, the right button.
+            if (al.buttons.size() == 3) {
                 QuitPopup m = ask;
                 quit_hover(m, al, al.buttons[1].x + 10, al.buttons[1].y + 10);
-                check(m.button == 1, "Save & Quit: the mouse over Cancel highlights it");
+                check(m.button == 1, "3.6.0: Save & Quit: the mouse over Quit without saving highlights it");
+                m.button = 0;
+                check(quit_click(m, al, al.buttons[1].x + 10, al.buttons[1].y + 10, false) == kQuitGoUnsaved && m.button == 1,
+                      "3.6.0: Save & Quit: a click on Quit without saving quits without saving");
+                quit_hover(m, al, al.buttons[2].x + 10, al.buttons[2].y + 10);
+                check(m.button == 2, "Save & Quit: the mouse over Cancel highlights it");
+                check(quit_click(m, al, al.buttons[2].x + 10, al.buttons[2].y + 10, false) == kQuitGoBack,
+                      "3.6.0: Save & Quit: a click on Cancel goes back");
                 check(quit_click(m, al, al.buttons[0].x + 10, al.buttons[0].y + 10, false) == kQuitGoSave && m.button == 0,
                       "Save & Quit: a click on Save & Quit saves and quits");
                 check(quit_click(m, al, 5, 5, true) == kQuitGoBack, "Save & Quit: the right button is B");
-                check(quit_click(m, al, al.hint_boxes[2].first.x + 4, al.hint_boxes[2].first.y + 4, false) == kQuitGoBack,
-                      "Save & Quit: a click on the Back hint goes back");
                 check(quit_click(m, al, 5, 5, false) == kQuitStay, "Save & Quit: a click beside it does nothing");
             }
             SaveCheck fight;
@@ -17685,8 +24234,7 @@ int wmain(int argc, wchar_t** argv)
             no.stage = kQuitRefused;
             no.refusal = *save_refusal(fight);
             const QuitLayout nl2 = paint_quit(no, 1920, 1080, L"quit_cant_save_fight", 100.0);
-            check(nl2.buttons.size() == 2 && nl2.hint_boxes.size() == 3,
-                  "Save & Quit: can't save: Ok and Quit anyway, three hints");
+            check(nl2.buttons.size() == 2, "Save & Quit: can't save: Ok and Quit anyway");
             if (nl2.buttons.size() == 2) {
                 QuitPopup m = no;
                 quit_hover(m, nl2, nl2.buttons[1].x + 10, nl2.buttons[1].y + 10);
@@ -17722,24 +24270,125 @@ int wmain(int argc, wchar_t** argv)
             again.tried_why = "The save didn't reach the disk in time.";
             again.button = 1;
             const QuitLayout tl = paint_quit(again, 1920, 1080, L"quit_ask_after_a_failed_try", 100.0);
-            check(tl.buttons.size() == 3 && tl.hint_boxes.size() == 3,
-                  "Save & Quit: after a try that didn't save: three buttons, three hints");
+            check(tl.buttons.size() == 3 && tl.window.h > al.window.h, "Save & Quit: after a try that didn't save: three buttons");
             paint_quit(again, 1280, 720, L"quit_ask_after_a_failed_try_720p", 100.0);
             paint_quit(again, 2560, 1080, L"quit_ask_after_a_failed_try_ultrawide", 100.0);
             QuitPopup quitting = ask;
             quitting.stage = kQuitQuitting;
             quitting.since = 99.0;
             const QuitLayout ql = paint_quit(quitting, 1920, 1080, L"quit_anyway_closing", 100.0);
-            check(ql.buttons.empty() && ql.hint_boxes.empty(), "Save & Quit: closing the game: no buttons, no hints");
+            check(ql.buttons.empty(), "Save & Quit: closing the game: no buttons");
             quitting.close_failed = true;
             const QuitLayout qf = paint_quit(quitting, 2560, 1440, L"quit_anyway_didnt_close_1440p", 100.0);
-            check(qf.buttons.size() == 1 && qf.hint_boxes.size() == 2, "Save & Quit: the game didn't close: Ok, two hints");
+            check(qf.buttons.size() == 1, "Save & Quit: the game didn't close: Ok");
+
+            // 3.7.0: with autosaves of this run to ignore.
+            QuitPopup ig = ask;
+            RunNow run;
+            const unsigned long long clock = unix_now();
+            run.why.clear();
+            run.known = run.made = true;
+            run.last.version = 1241;
+            run.last.when = clock - 60;
+            run.back.version = 1239;
+            // The widest times there are: "yesterday, 20:00" takes more room than today's or a day's.
+            SYSTEMTIME day = local_time(clock - 86400), utc{};
+            day.wHour = 20;
+            day.wMinute = 0;
+            FILETIME ft{};
+            TzSpecificLocalTimeToSystemTime(nullptr, &day, &utc);
+            SystemTimeToFileTime(&utc, &ft);
+            run.back.when = unix_seconds(ft);
+            run.back.path = L"SARC0015~f3ad35e1a05a7da0";
+            run.last.when = run.back.when;   // (as wide)
+            ig.button = 1;
+            say_saves(ig, run, clock);
+            // The words in full: none of the popups cuts them with an ellipsis.
+            const auto in_full = [&](const QuitPopup& q) {
+                TestCanvas canvas(1920, 1080);
+                bool full = true;
+                Painter paint = test_painter(canvas, gdi, false);
+                const auto write = paint.text;
+                paint.text = [&](double x, double y, const std::string& t, float size, int32_t weight, Rgba c) {
+                    full = full && (t.find("\xE2\x80\xA6") == std::string::npos || t == "Closing the game\xE2\x80\xA6");
+                    write(x, y, t, size, weight, c);
+                };
+                draw_quit(paint, 1920.0f, 1080.0f, q, 100.0);
+                return full;
+            };
+            const QuitLayout il = paint_quit(ig, 1920, 1080, L"quit370_ask", 100.0);
+            check(il.buttons.size() == 3 && in_full(ig), "3.7.0: Quit: the question's words on this run's autosaves, in full");
+            paint_quit(ig, 3840, 2160, L"quit370_ask_2160p", 100.0);   // (docs\\quit.png on the page is its popup)
+            paint_quit(ig, 1280, 720, L"quit370_ask_720p", 100.0);
+            run.by_hand = true;
+            say_saves(ig, run, clock);
+            paint_quit(ig, 1920, 1080, L"quit370_ask_saved_by_hand", 100.0);
+            check(in_full(ig), "3.7.0: Quit: ... with a save made by hand in the run, in full");
+            run.by_hand = false;
+            QuitPopup gone = ig;
+            RunNow anew = run;
+            anew.back = {};
+            say_saves(gone, anew, clock);
+            paint_quit(gone, 1920, 1080, L"quit370_ask_new_story", 100.0);
+            check(in_full(gone), "3.7.0: Quit: ... with no older save, in full");
+            say_saves(ig, run, clock);
+            ig.tried = true;
+            ig.tried_why = "The save didn't reach the disk in time.";
+            for (int b = 0; b < 3; ++b) {
+                ig.button = b;
+                check(in_full(ig), "3.7.0: Quit: after a try that didn't save, in full");
+            }
+            const QuitLayout tl2 = paint_quit(ig, 1920, 1080, L"quit370_ask_after_a_failed_try", 100.0);
+            if (tl2.buttons.size() == 3) {
+                QuitPopup m = ig;
+                check(quit_click(m, tl2, tl2.buttons[1].x + 5, tl2.buttons[1].y + 5, false) == kQuitGoQuit &&
+                          quit_click(m, tl2, tl2.buttons[2].x + 5, tl2.buttons[2].y + 5, false) == kQuitGoUnsaved,
+                      "3.7.0: Quit: ... a click on Quit anyway, and on Quit without saving");
+            }
+            QuitPopup busy = ask;
+            busy.stage = kQuitRefused;
+            for (const auto& set : {std::make_pair(3, 0), std::make_pair(0, 2)}) {
+                SaveCheck c = fight;
+                c.fighting = set.second;
+                c.wanted = set.first;
+                busy.refusal = *save_refusal(c);
+                for (const bool made_by_hand : {false, true}) {
+                    run.by_hand = made_by_hand;
+                    say_saves(busy, run, clock);
+                    for (int b = 0; b < 3; ++b) {
+                        busy.button = b;
+                        check(in_full(busy), "3.7.0: Quit: where the game can't save, in full");
+                    }
+                }
+                anew.by_hand = false;
+                say_saves(busy, anew, clock);
+                check(in_full(busy), "3.7.0: Quit: where the game can't save, with no older save, in full");
+            }
+            run.by_hand = false;
+            say_saves(busy, run, clock);
+            busy.button = 0;
+            const QuitLayout bl = paint_quit(busy, 1920, 1080, L"quit370_cant_save", 100.0);
+            check(bl.buttons.size() == 3 && bl.window.h >= nl2.window.h,
+                  "3.7.0: Quit: can't save, autosaves to ignore: three buttons");
+            busy.button = 1;
+            paint_quit(busy, 1920, 1080, L"quit370_cant_save_quit_anyway", 100.0);
+            busy.button = 2;
+            paint_quit(busy, 1920, 1080, L"quit370_cant_save_without_saving", 100.0);
+            paint_quit(busy, 1280, 720, L"quit370_cant_save_without_saving_720p", 100.0);
+            paint_quit(busy, 3440, 1440, L"quit370_cant_save_without_saving_ultrawide", 100.0);
+            QuitPopup leaving = ig;
+            leaving.stage = kQuitQuitting;
+            leaving.since = 99.0;
+            for (const char* words : {kClosingKept, kClosingNextStart, kClosingNotIgnored, kClosingIgnored}) {
+                leaving.closing = words;
+                check(in_full(leaving), "3.7.0: Quit: while the game closes: what becomes of the autosaves, in full");
+            }
+            paint_quit(leaving, 1920, 1080, L"quit370_closing", 100.0);
             QuitPopup saving = ask;
             saving.stage = kQuitSaving;
             saving.since = 99.0;
             const QuitLayout sl = paint_quit(saving, 1920, 1080, L"quit_note_saving", 100.0);
-            check(sl.buttons.empty() && sl.hint_boxes.empty() && sl.window.y < 1080 * 0.25,
-                  "Save & Quit: the saving note, at the top, no buttons");
+            check(sl.buttons.empty() && sl.window.y < 1080 * 0.25, "Save & Quit: the saving note, at the top, no buttons");
             QuitPopup saved = saving;
             saved.stage = kQuitClosing;
             paint_quit(saved, 1920, 1080, L"quit_note_saved", 100.0);
@@ -17816,6 +24465,31 @@ int wmain(int argc, wchar_t** argv)
                   "3.4.0: Esc with nothing changed: back to the start menu, no question");
             check(key(s, VK_DOWN) == 0, "3.4.0: a closed page takes nothing");
         }
+        {
+            // R stands for B under VODKA, beside Backspace: a mod's key can be R all the same (3.8.0).
+            StartMenuPage s;
+            Env as_vodka = se;
+            as_vodka.controls = read_controls("[Controller]\r\nB = R, Backspace\r\nMenu = Esc\r\n");
+            start_page_open(s, find_mods(at, as_vodka), user, as_vodka, false);
+            s.page.mod = mod_index(s.page, "Phone Wallpaper");
+            key(s, VK_RETURN);
+            key_up(s, VK_RETURN);
+            const auto key_row = [&]() -> const Row& {
+                const auto& rows = s.page.mods[static_cast<std::size_t>(s.page.mod)].rows;
+                return *std::find_if(rows.begin(), rows.end(), [](const Row& r) { return r.kind == Row::kKey; });
+            };
+            s.page.row = static_cast<int>(&key_row() - s.page.mods[static_cast<std::size_t>(s.page.mod)].rows.data());
+            const std::string before = shown(key_row(), s.page.layouts);
+            const bool waits = key(s, VK_RETURN) == 1 && s.page.capture && key(s, VK_BACK) == 1 && !s.page.capture;
+            key_up(s, VK_RETURN);
+            key_up(s, VK_BACK);
+            check(waits && shown(key_row(), s.page.layouts) == before && key(s, VK_RETURN) == 1 && s.page.capture &&
+                      key(s, 'R') == 1 && !s.page.capture && shown(key_row(), s.page.layouts) == "R",
+                  "3.8.0: Backspace ends the wait for a key, R is the new key");
+            key_up(s, VK_RETURN);
+            key_up(s, 'R');
+            check(key(s, 'R') == 1 && s.page.on_buttons, "3.8.0: elsewhere on the page R is Back");
+        }
         // The way out: Ok, Save & Restart, Cancel, and Start Menu letting go.
         const int restarts_before = restarts;
         {
@@ -17884,34 +24558,17 @@ int wmain(int argc, wchar_t** argv)
                   "3.4.0: Start Menu letting go of the page drops what changed, as Cancel");
             check(start_emits == 0, "3.4.0: no events to scripts from the start menu");
         }
-        // The pad.
+        // A controller, as Start Menu up to 1.5.1 hands it over: not taken (3.8.0).
         {
             StartMenuPage s;
             open_start(s);
-            const auto pad = [&](int buttons, double at_time, int lx = 0, int ly = 0) {
-                return start_input(s, kStartPad, buttons, lx, ly, at_time);
-            };
-            pad(XINPUT_GAMEPAD_A, 10.0);
-            check(s.page.pad && s.page.mode == kList && s.page.mod == 0,
-                  "3.4.0: A held as the page opened makes the pad what is used, and does nothing until let go");
-            pad(0, 10.1);
-            check(pad(XINPUT_GAMEPAD_DPAD_DOWN, 10.2) == 1 && s.page.mod == 1, "3.4.0: the pad's Down moves the highlight");
-            pad(XINPUT_GAMEPAD_DPAD_DOWN, 10.5);
-            const int held_one = s.page.mod;
-            pad(XINPUT_GAMEPAD_DPAD_DOWN, 10.61);
-            const int held_two = s.page.mod;
-            pad(XINPUT_GAMEPAD_DPAD_DOWN, 10.65);
-            const int held_three = s.page.mod;
-            pad(XINPUT_GAMEPAD_DPAD_DOWN, 10.71);
-            check(held_one == 1 && held_two == 2 && held_three == 2 && s.page.mod == 3,
-                  "3.4.0: held, it repeats after 0.4 s, then every 0.09 s");
-            pad(0, 10.8);
-            check(pad(0, 10.9, 0, -30000) == 1 && s.page.mod == 4, "3.4.0: the left stick tilted down is Down");
-            pad(0, 11.0);
-            key(s, VK_UP);
-            check(!s.page.pad && s.page.mod == 3, "3.4.0: a key makes the keyboard what is used");
-            pad(XINPUT_GAMEPAD_START, 11.1);
-            check(s.page.pad && start_state(s) == 1, "3.4.0: Start (Menu) is Back: nothing changed, the page closes");
+            bool still = true;
+            for (const int buttons : {0, 0x1000, 0, 0x0002, 0, 0x2000, 0, 0x0010, 0, 0x4000, 0x8000, 0})
+                still = still && start_input(s, kStartPad, buttons, 0, -30000, now) == 0;
+            check(still && s.page.mod == 0 && s.page.mode == kList && start_state(s) == 0 && !any_changes(s.page),
+                  "3.8.0: a controller's buttons and stick do nothing on the page");
+            key(s, VK_DOWN);
+            check(s.page.mod == 1, "3.8.0: the keyboard does, as before");
         }
         // The mouse, and the picture.
         {
@@ -17964,7 +24621,7 @@ int wmain(int argc, wchar_t** argv)
                           !darker(100, 820) && !darker(1880, 820) && coral &&
                           !darker(static_cast<int>(hb.x) - 10, static_cast<int>(hb.y + hb.h / 2)) &&
                           std::abs(hb.x + hb.w - 1880) < 0.5 && std::abs(hb.h - 28) < 0.5 && grey && inked,
-                      "3.5.0: the start menu's look (the user's pick, D lined up): the title on the picture; plum "
+                      "3.5.0: the start menu's look: the title on the picture; plum "
                       "boxes behind the list and the details, a coral line along their tops, apart from the boxes "
                       "under them; the hints as Start Menu's (28 high, in its grey, on the picture with no box, "
                       "ending 40 in from the right)");
@@ -17997,7 +24654,7 @@ int wmain(int argc, wchar_t** argv)
             const int x1 = static_cast<int>(r1.x + 200), y1 = static_cast<int>(r1.y + r1.h / 2);
             check(start_input(s, kStartMove, x1, y1, 0, now) == 0 && s.page.mod == 0,
                   "3.4.0: the mouse first seen moves nothing");
-            check(start_input(s, kStartMove, x1 + 4, y1, 0, now) == 1 && s.page.mod == 1 && !s.page.pad,
+            check(start_input(s, kStartMove, x1 + 4, y1, 0, now) == 1 && s.page.mod == 1,
                   "3.4.0: the mouse moved over a mod highlights it");
             check(start_input(s, kStartMove, x1 + 6, y1, 0, now) == 0, "3.4.0: a move that changes nothing: no new picture");
             const Box tab = s.layout.settings_tab;

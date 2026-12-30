@@ -79,7 +79,6 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     const std::wstring runner = p && !p->runner.empty() ? p->runner : self.empty() ? std::wstring{} : parent(parent(self));
     Env env;
     env.layouts = keyboard_layouts();
-    env.controls = vodka_controls(runner);
     env.read = [](const std::wstring& path) { return read_file(path); };
     env.write = [](const std::wstring& path, const std::string& bytes, std::string* error) {
         return write_file(path, bytes, error);
@@ -108,6 +107,7 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     env.emit = [](const std::string&, const std::string&) {};
     env.street_rep = [] { return std::pair<std::string, std::string>{}; };
     env.vise_keys = vise_own_keys_in(runner, parent(self));   // 3.5.2: VISE's own keys (F4 opens its menu too)
+    take_controls(env, runner, root, *files);
     Places at;
     at.user_mods = root;
     at.homes = settings_homes();
@@ -141,9 +141,13 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
     std::snprintf(took, sizeof took, "%.0f ms", (seconds() - started) * 1000.0);
     const std::size_t count = mods.size();
     auto s = std::make_unique<StartMenuPage>();
+    const std::string keys_by = env.keys_by;
     start_page_open(*s, std::move(mods), root, std::move(env), (flags & 1) != 0, (flags & 2) == 0);
+    s->page.mouse_swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+    s->page.opened_at = seconds();   // (a double click on the menu's row is one: 3.10.0)
     write_log(VISE_LOG_INFO, "page opened from the start menu: " + std::to_string(count) + " mod(s) found in " + took +
                                  (names.empty() ? std::string{} : " (" + names + ")") +
+                                 (keys_by.empty() ? std::string{} : "; the menus' keys are " + keys_by + "'s") +
                                  ((flags & 2) != 0 ? std::string(", no key hints") : std::string{}));
     g_start_pages.push_back(s.get());
     return s.release();
@@ -155,6 +159,14 @@ StartMenuPage* open_start_page(int32_t flags, HWND owner)
 extern "C" __declspec(dllexport) int32_t ManageModsStartApi()
 {
     return 1;
+}
+
+// How many mouse buttons ManageModsStartInput takes (3.9.0): the wheel's and
+// the two at the side too, for a mod that takes any key. Builds before 3.9.0
+// don't have this, and take every button but the left one for the right one.
+extern "C" __declspec(dllexport) int32_t ManageModsStartButtons()
+{
+    return 5;
 }
 
 // Opens the page. flags: 1 = draw the game's Settings look over its own
@@ -173,7 +185,7 @@ extern "C" __declspec(dllexport) void* ManageModsStartOpen(int32_t flags, void* 
     }
 }
 
-// An input from Start Menu's window (a StartInput: keys, the mouse, the pad).
+// An input from Start Menu's window (a StartInput: keys, the mouse).
 // Not 0: the picture changed (draw it again).
 extern "C" __declspec(dllexport) int32_t ManageModsStartInput(void* page, int32_t kind, int32_t a, int32_t b, int32_t c)
 {

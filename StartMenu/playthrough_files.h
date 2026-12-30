@@ -9,13 +9,13 @@
 // are the manual saves, SARC0015 the autosave: the story saves. A container
 // is its newest version, the highest v<N> with a manifest; that version's
 // "Save Game Header" blob has the save's Unix time at 0x10 and its title in
-// UTF-16 from 0x24 ("(Autosave) First Impressions"). VODKA writes a new
+// UTF-16 from 0x24 ("(Autosave) A Quiet Beginning"). VODKA writes a new
 // version as v<N>.new and renames it into place, so a v<N> is always whole.
 //
 // A playthrough's folder in saves\playthroughs is named for it: its number,
 // then the mission of its newest story save and its story %, a whole number
-// rounded down: "1 - First Impressions 50%"; "2 - New story" while it has no
-// saves; "1 - First Impressions" before a % is known. The number comes first
+// rounded down: "1 - A Quiet Beginning 12%"; "2 - New story" while it has no
+// saves; "1 - A Quiet Beginning" before a % is known. The number comes first
 // and stays: the folder is found by it, whatever the rest says (Start Menu
 // 1.3.0's folders, "1" and "2", are found the same way). Characters Windows
 // doesn't allow in a name are left out of the mission.
@@ -137,7 +137,7 @@ inline std::wstring find_game_folder(const std::wstring& saves)
 
 struct Save {
     std::wstring folder;   // SARC0015~f3ad35e1a05a7da0
-    std::wstring title;    // its header's: "(Autosave) First Impressions"
+    std::wstring title;    // its header's: "(Autosave) A Quiet Beginning"
     uint64_t when = 0;     // when it was saved, Unix seconds; 0: not known
     long version = -1;     // its newest version (v<N>); -1: none
 };
@@ -227,7 +227,7 @@ inline const Save* newest_save(const std::vector<Save>& saves)
     return best;
 }
 
-// "(Autosave) First Impressions": First Impressions.
+// "(Autosave) A Quiet Beginning": A Quiet Beginning.
 inline std::wstring mission_of(const std::wstring& title)
 {
     if (!title.empty() && title[0] == L'(') {
@@ -238,8 +238,8 @@ inline std::wstring mission_of(const std::wstring& title)
     return title;
 }
 
-// A % as a whole number, rounded down so it says 100 only at 100: 50.49 is
-// 50, 99.99 is 99.
+// A % as a whole number, rounded down so it says 100 only at 100: 12.49 is
+// 12, 99.99 is 99.
 inline long whole_percent(double v)
 {
     if (!(v > 0))
@@ -272,9 +272,9 @@ inline std::wstring folder_text(const std::wstring& text)
     return out;
 }
 
-// A playthrough's folder name: "1 - First Impressions 50%" (its number, the
+// A playthrough's folder name: "1 - A Quiet Beginning 12%" (its number, the
 // mission of its newest story save, its story %); "2 - New story" without
-// saves; "1 - First Impressions" while its % isn't known (story < 0).
+// saves; "1 - A Quiet Beginning" while its % isn't known (story < 0).
 inline std::wstring folder_name(int id, const Save* newest, double story)
 {
     std::wstring rest;

@@ -6,7 +6,8 @@
 // own nor this one) and VISE's scripts (scripts\*.luau; a script whose name
 // starts with a mod's is that mod's, as phone_kit_runtime is Phone Kit's). A
 // plugin that is a mod's helper (kParts: ViceLivingLink.asi is ViceLiving's)
-// is that mod's too (3.5.3).
+// is that mod's too (3.5.3), and so is any file its modsettings.ini names as
+// one of its parts= (3.8.0).
 // Turned off: X.dll.disabled (or .off) beside them, or plugins\.disabled\X.asi
 // and scripts\.disabled\X.luau. A mod's Phone Kit apps (scripts\phone_kit\
 // apps: an app whose app.json names a file in the mod's folder, mods\<name>\
@@ -18,6 +19,9 @@
 // Achievements keeps achievements\config.ini there then), in the larp folder
 // (%LOCALAPPDATA%\larp\achievements: its place without LARP_DATA_DIR), or
 // in the folder above the mods folder.
+// A folder with a modsettings.ini and no file of the mod is on the page too:
+// a mod that runs on its own, beside the game, when it names a program= (3.8.0),
+// else one whose plugin is missing.
 
 struct Places {
     std::wstring user_mods;              // the mods folder: LARP_MODS_DIR, or %LOCALAPPDATA%\larp\mods
@@ -54,15 +58,18 @@ struct Known {
     // match_name of a file of the mod's own with which it doesn't need that
     // one (3.5.3).
     const wchar_t* needless = nullptr;
+    // When it takes a change to its settings file, where its notes don't say
+    // (3.7.2: read in its source).
+    Takes takes = Takes::kUnknown;
 };
 
 const Known kKnown[] = {
     {L"achievements", "Achievements", "Achievements to unlock, with a toast for each and a list of them all.",
      "Its list has these settings too: open the list, then Settings.", "github.com/Sumo1433/SumoNoir-Achievements",
-     nullptr},
+     nullptr, nullptr, Takes::kAtStart},   // 3.2.1 reads config.ini once, as it starts (src/runtime.rs)
     {L"framedvi", "FramedVI",
-     "Your camera photos as the phone's wallpaper, and a lock screen with the game's time, the weather and the "
-     "phone's reminders.",
+     "Your camera photos and your own pictures as the phone's wallpaper, and a lock screen with the game's time, "
+     "the weather and the phone's reminders.",
      nullptr, "github.com/jazzuui/FramedVI", nullptr},
     {L"modmee", "ModMee", "Gives Lucia the look of another person, picked in its editor.", nullptr,
      "github.com/Modmee/modmee-character-editor", nullptr},
@@ -407,6 +414,8 @@ std::string update_check_version(const std::string& log)
 // 1.17's phone says 1.16 (3.5.3).
 std::string find_version(const ModRow& m, const Env& env)
 {
+    if (m.kind == kOwnProgram)
+        return env.version && m.running ? env.version(m.program) : std::string();
     if (m.files.empty())
         return {};
     const ModFile& own = m.files[0];
@@ -555,10 +564,21 @@ std::vector<ModFile> phone_apps(const std::wstring& path, const Places& at, cons
     return out;
 }
 
+// The first file of the mod that isn't on or off as the mod is (3.8.0): turned
+// on or off by itself, before it was the mod's part, say. Empty: all are.
+std::string odd_file(const ModRow& m)
+{
+    for (const ModFile& f : m.files) {
+        if (f.on != m.on)
+            return utf8(leaf(f.on_path));
+    }
+    return {};
+}
+
 // Whether `m` has unsaved changes: turned on or off, or its settings.
 bool toggle_changed(const ModRow& m)
 {
-    return m.want_on != m.on;
+    return m.want_on != m.on || m.mend;
 }
 
 bool changed(const ModRow& m)
@@ -589,6 +609,15 @@ void sort_mods(std::vector<ModRow>& mods)
         if (x != y)
             return x < y;
         return lower(from_utf8(a.name)) < lower(from_utf8(b.name));
+    });
+}
+
+// Whether a modsettings.ini says when its keys count (live=, in its [mod]).
+bool says_live(const std::string& info)
+{
+    const IniFile ini = read_ini(info);
+    return std::any_of(ini.entries.begin(), ini.entries.end(), [](const Entry& e) {
+        return same_word(e.section, L"mod") && same_word(e.key, L"live") && !e.value.empty();
     });
 }
 
@@ -689,6 +718,8 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         m.note = k && k->note ? k->note : "";
         m.link = k && k->link ? k->link : "";
         m.needs = k && k->needs ? k->needs : "";
+        m.takes = k ? k->takes : Takes::kUnknown;
+        m.watched = f.kind == kViseScript && scripts_run;
         m.on = m.want_on = f.file.on;
         m.turned = listed(at.turned, lower(f.file.on_path));
         const bool loaded = f.kind != kViseScript && env.loaded && env.loaded(f.file.on_path);
@@ -711,11 +742,77 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         m.file = settings_file(f.file.on_path, at, env);
         return m;
     };
-    std::vector<Found> parts;   // plugins that are a mod's helpers
+    // What the folders of the mods folder with a modsettings.ini say of their mods.
+    struct Told {
+        std::wstring folder;   // the folder
+        std::wstring key;      // its name to match by
+        std::string bytes;     // its modsettings.ini
+        ModInfo info;
+        Pairs lines;           // its lines, for what this page alone reads: parts=, needs=, program= (3.8.0)
+    };
+    std::vector<Told> told;
+    if (!at.user_mods.empty() && env.list) {
+        for (const auto& [name, is_folder] : env.list(at.user_mods)) {
+            if (!is_folder)
+                continue;
+            const std::wstring folder = at.user_mods + L"\\" + name;
+            if (const auto bytes = env.read(folder + L"\\modsettings.ini"))
+                told.push_back({folder, match_name(name), *bytes, read_mod_info(*bytes), read_pairs(*bytes)});
+        }
+    }
+    // What parts= says: whether the mod `t` tells of names the file `f` there.
+    const auto names_it = [](const Told& t, const Found& f) {
+        const auto parts = split_list(lookup(t.lines, L"parts"));
+        return std::any_of(parts.begin(), parts.end(),
+                           [&](const std::wstring& part) { return lower(leaf(part)) == lower(f.name); });
+    };
+    // That mod's own file: the first with its name that isn't one of its parts
+    // (X.dll with parts=X.asi), else the first with its name.
+    const auto own_file = [&](const Told& t) {
+        const std::wstring other = match_name(from_utf8(t.info.name));
+        const Found* own = nullptr;
+        for (const Found& f : found) {
+            const std::wstring key = match_name(stem_of(f.name));
+            if (key != t.key && key != other)
+                continue;
+            if (!names_it(t, f))
+                return &f;
+            if (!own)
+                own = &f;
+        }
+        return own;
+    };
+    // The key of the mod `f` (one of `found`) is a part of: a helper the page
+    // knows, or named by the parts= of one mod there. A file two mods name stays
+    // a mod of its own: turned off with the one, the other would be without it.
+    const auto owners = [&](const Found& f) {
+        std::vector<std::wstring> keys;
+        if (const wchar_t* owner = f.kind == kVisePlugin ? part_of(match_name(stem_of(f.name))) : nullptr) {
+            keys.push_back(owner);
+            return keys;
+        }
+        std::vector<const Found*> mods_of;
+        for (const Told& t : told) {
+            const Found* own = names_it(t, f) ? own_file(t) : nullptr;
+            if (own && own != &f && std::find(mods_of.begin(), mods_of.end(), own) == mods_of.end())
+                mods_of.push_back(own);
+        }
+        if (mods_of.size() == 1)
+            keys.push_back(match_name(stem_of(mods_of[0]->name)));
+        return keys;
+    };
+    struct Part {
+        Found file;
+        std::vector<std::wstring> keys;   // the key of the mod it is a part of
+    };
+    std::vector<Part> parts, late;
+    std::vector<std::wstring> joined;     // the names to match by of the files that are a mod's parts
     for (const Found& f : found) {
-        if (f.kind == kVisePlugin && part_of(match_name(stem_of(f.name))))
-            parts.push_back(f);
-        else if (f.kind != kViseScript)
+        if (f.kind == kViseScript)
+            continue;
+        if (auto keys = owners(f); !keys.empty())
+            parts.push_back({f, std::move(keys)});
+        else
             mods.push_back(make(f));
     }
     // The mod another file is part of. One turned on before one turned off: a
@@ -725,36 +822,67 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         const auto on = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) { return m.on && its(m); });
         return on != mods.end() ? on : std::find_if(mods.begin(), mods.end(), its);
     };
-    // A helper plugin is its mod's; without that mod it is one of its own.
-    for (const Found& f : parts) {
-        const std::wstring key = part_of(match_name(stem_of(f.name)));
-        const auto owner = owner_of([&](const ModRow& m) { return m.key == key; });
-        if (owner == mods.end()) {
-            mods.push_back(make(f));
-            continue;
-        }
+    // Puts a part with its mod. False: that mod isn't there (yet).
+    const auto join = [&](const Part& part) {
+        const Found& f = part.file;
+        const auto owner = owner_of([&](const ModRow& m) { return listed(part.keys, m.key); });
+        if (owner == mods.end())
+            return false;
         owner->files.push_back(f.file);
+        joined.push_back(match_name(stem_of(f.name)));
+        if (f.kind != kViseScript)
+            owner->watched = false;   // a script with a plugin: the game starts again for it
         // VISE didn't load the helper of a mod that runs: the mod says why.
-        if (owner->running && owner->on && f.file.on && owner->why.empty() && env.loaded && !env.loaded(f.file.on_path)) {
+        if (f.kind == kVisePlugin && owner->running && owner->on && f.file.on && owner->why.empty() && env.loaded &&
+            !env.loaded(f.file.on_path)) {
             if (const std::string why = plugin_reason(at.vise_log, f.name); !why.empty())
                 owner->why = utf8(f.name) + ": " + why;
         }
+        return true;
+    };
+    // A helper plugin is its mod's; without that mod it is one of its own. (A
+    // script's helper waits until the scripts have their rows.)
+    for (const Part& part : parts) {
+        if (join(part))
+            continue;
+        const bool a_script = std::any_of(found.begin(), found.end(), [&](const Found& f) {
+            return f.kind == kViseScript && listed(part.keys, match_name(stem_of(f.name)));
+        });
+        if (a_script)
+            late.push_back(part);
+        else
+            mods.push_back(make(part.file));
     }
     // Scripts, shortest names first: street_scene_settings joins street_scene.
     std::vector<Found> scripts;
     for (const Found& f : found) {
-        if (f.kind == kViseScript)
+        if (f.kind != kViseScript)
+            continue;
+        if (auto keys = owners(f); !keys.empty())
+            late.push_back({f, std::move(keys)});
+        else
             scripts.push_back(f);
     }
     std::stable_sort(scripts.begin(), scripts.end(),
                      [](const Found& a, const Found& b) { return stem_of(a.name).size() < stem_of(b.name).size(); });
-    for (const Found& f : scripts) {
+    const auto add_script = [&](const Found& f) {
         const std::wstring key = match_name(stem_of(f.name));
         const auto owner = owner_of([&](const ModRow& m) { return m.key.size() >= 4 && starts_with(key, m.key); });
         if (owner != mods.end())
             owner->files.push_back(f.file);
         else
             mods.push_back(make(f));
+    };
+    for (const Found& f : scripts)
+        add_script(f);
+    // What a mod names as its parts and had no row to join until now (3.8.0).
+    for (const Part& part : late) {
+        if (join(part))
+            continue;
+        if (part.file.kind == kViseScript)
+            add_script(part.file);
+        else
+            mods.push_back(make(part.file));
     }
     // A mod that has with it what it needed another one for (3.5.3).
     for (ModRow& m : mods) {
@@ -787,64 +915,89 @@ std::vector<ModRow> find_mods(const Places& at, const Env& env)
         }
     }
     // A folder of the mods folder with a modsettings.ini: that mod's keys.
-    if (!at.user_mods.empty() && env.list) {
-        for (const auto& [name, is_folder] : env.list(at.user_mods)) {
-            if (!is_folder)
-                continue;
-            const std::wstring folder = at.user_mods + L"\\" + name;
-            const auto bytes = env.read(folder + L"\\modsettings.ini");
-            if (!bytes)
-                continue;
-            const ModInfo info = read_mod_info(*bytes);
-            const std::wstring key = match_name(name), info_key = match_name(from_utf8(info.name));
-            auto it = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) {
-                return m.key == key || (!info_key.empty() && m.key == info_key);
-            });
-            if (it == mods.end()) {
-                ModRow m;
-                m.key = key;
-                m.name = utf8(name);
-                m.running = false;
-                m.state = "Its plugin wasn't found";
-                if (const Known* k = known(key)) {
-                    m.name = k->name;
-                    m.link = k->link ? k->link : "";
-                }
-                mods.push_back(std::move(m));
-                it = mods.end() - 1;
+    for (const Told& t : told) {
+        const ModInfo& info = t.info;
+        const std::wstring info_key = match_name(from_utf8(info.name));
+        auto it = std::find_if(mods.begin(), mods.end(), [&](const ModRow& m) {
+            return m.key == t.key || (!info_key.empty() && m.key == info_key);
+        });
+        if (it == mods.end()) {
+            if (listed(joined, t.key) || (!info_key.empty() && listed(joined, info_key)))
+                continue;   // a mod's part with a folder of its own: it is on its mod's row
+            ModRow m;
+            m.key = t.key;
+            m.name = utf8(leaf(t.folder));
+            m.running = false;
+            m.state = "Its plugin wasn't found";
+            if (const Known* k = known(t.key)) {
+                m.name = k->name;
+                m.link = k->link ? k->link : "";
             }
-            ModRow& m = *it;
-            m.folder = folder;
-            if (!info.name.empty())
-                m.name = info.name;
-            if (!info.version.empty())
-                m.version = info.version;
-            if (!info.about.empty())
-                m.about = info.about;
-            if (const std::string page = github_page(info.link); !page.empty())
-                m.link = page;
-            m.live = info.live;
-            if (!info.file.empty()) {
-                m.file = is_full_path(info.file) ? info.file : folder + L"\\" + info.file;
-                m.declared = info.keys;
-            } else if (!info.keys.empty()) {
-                m.problem = "Its modsettings.ini names no settings file, so its keys can't be set here.";
+            if (const std::wstring program = lookup(t.lines, L"program"); !program.empty()) {
+                // It runs on its own, beside the game (3.8.0): no file of it is
+                // here, so there is nothing to turn on or off.
+                m.kind = kOwnProgram;
+                m.program = is_full_path(program) ? program : t.folder + L"\\" + program;
+                m.running = env.size && env.size(m.program) > 0;
+                m.state = m.running ? "Runs on its own, not in this game" : "Its program wasn't found";
             }
+            mods.push_back(std::move(m));
+            it = mods.end() - 1;
+        }
+        ModRow& m = *it;
+        m.folder = t.folder;
+        if (!info.name.empty())
+            m.name = info.name;
+        if (!info.version.empty())
+            m.version = info.version;
+        if (!info.about.empty())
+            m.about = info.about;
+        if (const std::string page = github_page(info.link); !page.empty())
+            m.link = page;
+        if (const std::string needs = utf8(lookup(t.lines, L"needs")); !needs.empty())
+            m.needs = needs;
+        m.codes = key_codes(lookup(t.lines, L"keys"));
+        m.keys_all = any_keys(lookup(t.lines, L"keys"));
+        m.keys_refused = split_list(lookup(t.lines, L"keys_refused"));
+        m.keys_needed = split_list(lookup(t.lines, L"keys_needed"));
+        const std::wstring shared = lookup(t.lines, L"keys_shared");
+        m.keys_shared = !shared.empty() && !is_off_value(shared);
+        m.keys_take = !says_live(t.bytes) ? Takes::kUnknown : info.live ? Takes::kAtOnce : Takes::kAtStart;
+        if (!info.file.empty()) {
+            m.file = is_full_path(info.file) ? info.file : t.folder + L"\\" + info.file;
+            m.declared = info.keys;
+        } else if (!info.keys.empty()) {
+            m.problem = "Its modsettings.ini names no settings file, so its keys can't be set here.";
         }
     }
     for (ModRow& m : mods) {
+        if (const std::string odd = odd_file(m); !odd.empty()) {
+            if (m.on && m.running)
+                m.state = "Running, without " + odd;
+            else if (!m.on && !m.running)
+                m.state = "Off, but not " + odd;
+        }
         if (m.version.empty())
             m.version = find_version(m, env);
         if (m.problem.empty())
             load_settings(m, env);
+        // A program's own file is for it to make: how it names its keys isn't
+        // known before.
+        if (m.kind == kOwnProgram && !m.disk)
+            m.rows.clear();
         if (has_rows(m) || !m.problem.empty())
             continue;
+        const std::string file = utf8(leaf(m.file));
         if (!m.note.empty())
             m.problem = m.note;
         else if (m.file.empty())
             m.problem = "It has no settings file the page can find.";
+        else if (!m.disk && m.kind == kOwnProgram && m.running)
+            m.problem = "Its settings file, " + file + ", isn't there yet: " + m.name + " makes it.";
+        else if (!m.disk)
+            m.problem = "Its settings file, " + file + ", wasn't found.";
         else
-            m.problem = "Its settings file, " + utf8(leaf(m.file)) + ", has no settings in it.";
+            m.problem = "Its settings file, " + file + ", has no settings in it.";
     }
     sort_mods(mods);
     return mods;

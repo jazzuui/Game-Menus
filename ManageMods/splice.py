@@ -802,6 +802,25 @@ exec(io.open(os.path.join(here, 'edits_352.py'), encoding='utf-8').read())
 # ------------------------------------------------------------ 3.5.3 in J ----
 exec(io.open(os.path.join(here, 'edits_353.py'), encoding='utf-8').read())
 
+# ------------------------------------------------------------ 3.7.0 in J ----
+exec(io.open(os.path.join(here, 'edits_370.py'), encoding='utf-8').read())
+
+# ------------------------------------------------------------ 3.7.1 in J ----
+exec(io.open(os.path.join(here, 'edits_371.py'), encoding='utf-8').read())
+
+# -------------------------------------------------------- 3.7.2 in R, T ----
+R = seg(520, 1896)   # the settings files' reader, the keys, a setting's row
+exec(io.open(os.path.join(here, 'edits_372.py'), encoding='utf-8').read())
+
+# ----------------------------------------------------- 3.8.0 in R, J, T ----
+exec(io.open(os.path.join(here, 'edits_380.py'), encoding='utf-8').read())
+
+# -------------------------------------------------------- 3.9.0 in R, J ----
+exec(io.open(os.path.join(here, 'edits_390.py'), encoding='utf-8').read())
+
+# ----------------------------------------------------------- 3.10.0 in J ----
+exec(io.open(os.path.join(here, 'edits_3100.py'), encoding='utf-8').read())
+
 # ------------------------------------------------------------ assembly ----
 parts = [
     frag('A'),
@@ -809,7 +828,7 @@ parts = [
     frag('B'),
     seg(269, 404),
     frag('C'),
-    seg(520, 1896),
+    R,
     frag('E'),
     seg(2051, 2051),
     frag('F'),
@@ -822,6 +841,7 @@ parts = [
     frag('I'),
     frag('Q'),
     frag('V'),
+    frag('N'),
     'namespace {',
     frag('W'),
     frag('X'),

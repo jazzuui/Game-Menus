@@ -36,6 +36,8 @@ struct StandInLog {
     int32_t button_downs, button_ups, last_button;
     int32_t wheel_notches, wheel_x, wheel_y;
     int32_t pad_calls, pad_held_calls, last_pad_buttons, last_lx, last_ly;
+    int32_t buttons;   // what ManageModsStartButtons answers; 0: as without it (before 3.9.0)
+    int32_t aways;     // told that the menu's window lost the keyboard (3.9.0)
 };
 
 __declspec(dllexport) StandInLog g_standin = {1};
@@ -43,6 +45,11 @@ __declspec(dllexport) StandInLog g_standin = {1};
 __declspec(dllexport) int32_t ManageModsStartApi()
 {
     return g_standin.api_version;
+}
+
+__declspec(dllexport) int32_t ManageModsStartButtons()
+{
+    return g_standin.buttons;
 }
 
 __declspec(dllexport) void* ManageModsStartOpen(int32_t flags, void* menu_window)
@@ -106,6 +113,9 @@ __declspec(dllexport) int32_t ManageModsStartInput(void* page, int32_t kind, int
             p->state = 1;
         if (a & XINPUT_GAMEPAD_Y)
             p->state = 2;
+        return 0;
+    case 8:   // the menu's window lost the keyboard
+        ++s.aways;
         return 0;
     default:
         return 0;

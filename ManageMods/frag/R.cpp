@@ -1,5 +1,5 @@
-// ------------------------------------------------- Save & Quit (3.2.0) ----
-// (How it goes: the Save & Quit part before the plugin's own code.)
+// ----------------------------------------- Quit (3.2.0; Save & Quit) ----
+// (How it goes: the Quit part before the plugin's own code.)
 
 // The game's functions it calls (GTA VI 1.0.2.1, as VISE's verified list has
 // them). "h" is an entity's 16-byte handle (two slots); the player is
@@ -43,9 +43,9 @@ bool native(Plugin& p, uint64_t hash, const char* name, std::initializer_list<ui
         return true;
     if (std::find(p.check_failed.begin(), p.check_failed.end(), name) == p.check_failed.end()) {
         p.check_failed.push_back(name);
-        write_log(VISE_LOG_WARN, std::string("Save & Quit: VISE refused ") + name + " (" +
+        write_log(VISE_LOG_WARN, std::string("Quit: VISE refused ") + name + " (" +
                                      (status == VISE_OK ? std::string("no value back") : status_name(status)) +
-                                     "); Save & Quit goes without it (logged once)");
+                                     "); Quit goes without it (logged once)");
     }
     return false;
 }
@@ -131,18 +131,32 @@ std::string player_place(Plugin& p)
 // It goes to the window in front. VODKA reads its keyboard pad with
 // GetAsyncKeyState, which sees such a key; a message posted to the game's
 // window would not reach it.
+// Ctrl, Alt and the Windows key have to be let go first (a mod can have one of
+// them for the menus' A, which pressed Save & Quit): with them Esc is Windows'
+// own. Held on, nothing is pressed, and the popup asks for it (3.9.0).
 void tap_key(uint32_t vk)
 {
     std::thread([vk] {
+        const auto held = [] {
+            return key_down(VK_CONTROL) || key_down(VK_MENU) || key_down(VK_LWIN) || key_down(VK_RWIN);
+        };
+        for (int i = 0; i < 100 && held(); ++i)
+            Sleep(20);
+        if (held() || !game_in_front()) {
+            write_log(VISE_LOG_WARN, std::string("Save & Quit: the pause menu's key wasn't pressed: ") +
+                                         (held() ? "Ctrl, Alt or the Windows key is held" : "another window is in front"));
+            return;
+        }
         INPUT in[1]{};
         in[0].type = INPUT_KEYBOARD;
         in[0].ki.wVk = static_cast<WORD>(vk);
         in[0].ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+        in[0].ki.dwFlags = is_extended(vk) ? KEYEVENTF_EXTENDEDKEY : 0;   // Home, not Num 7 (3.9.0)
         if (SendInput(1, in, sizeof(INPUT)) != 1)
             write_log(VISE_LOG_WARN, "Save & Quit: Windows didn't take the key for the pause menu (error " +
                                          std::to_string(GetLastError()) + ")");
         Sleep(120);
-        in[0].ki.dwFlags = KEYEVENTF_KEYUP;
+        in[0].ki.dwFlags |= KEYEVENTF_KEYUP;
         SendInput(1, in, sizeof(INPUT));
     }).detach();
 }
@@ -171,7 +185,7 @@ void let_go_quit_page(Plugin& p, bool to_entry)
     const vise_status_t status = to_entry ? p.host->return_to_pause_entry(p.host->ctx, p.quit_entry)
                                           : p.host->set_pause_page_active(p.host->ctx, p.quit_entry, 0);
     if (status != VISE_OK)
-        write_log(VISE_LOG_WARN, std::string("Save & Quit: giving the pause menu its buttons back: ") + status_name(status));
+        write_log(VISE_LOG_WARN, std::string("Quit: giving the pause menu its buttons back: ") + status_name(status));
 }
 
 // The popup's keys, pad and mouse this frame, as the page's actions (the
@@ -189,7 +203,7 @@ std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD button
                 p.wait_up.erase(held);
             continue;
         }
-        if (!e.down || e.repeat || (e.held & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)))
+        if (!e.down || e.repeat || (held_with(vk, e.held) & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)))
             continue;
         if (vk == p.menu_vk && now < p.menu_quiet_until)
             continue;   // the Menu key pressed for the game a moment ago
@@ -239,10 +253,6 @@ std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD button
         p.mouse_y = y;
         p.mouse_seen = true;
         if (left && !p.mouse_left) {
-            for (const auto& [b, act] : p.quit_layout.hint_boxes) {
-                if (act >= 0 && hit(b, x, y))
-                    acts.push_back(static_cast<Act>(act));
-            }
             for (std::size_t j = 0; j < p.quit_layout.buttons.size(); ++j) {
                 if (hit(p.quit_layout.buttons[j], x, y)) {
                     pick = static_cast<int>(j);
@@ -258,7 +268,7 @@ std::vector<Act> quit_input(Plugin& p, const vise_draw_api_v1* draw, WORD button
     return acts;
 }
 
-// The overlay thread, every frame (under mutex): Save & Quit's popup or its
+// The overlay thread, every frame (under mutex): Quit's popup or its
 // note, and the popup's keys, pad and mouse. False: it has nothing up.
 bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
 {
@@ -277,7 +287,7 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             p.quit.page = false;
             if (p.quit.stage == kQuitAsk || p.quit.stage == kQuitRefused || p.quit.stage == kQuitLeaving ||
                 p.quit.stage == kQuitQuitting) {
-                logs.push_back({VISE_LOG_INFO, std::string("Save & Quit: the game closed its pause menu (its Menu "
+                logs.push_back({VISE_LOG_INFO, std::string("Quit: the game closed its pause menu (its Menu "
                                                            "button) while ") + stage_name(p.quit.stage) +
                                                    ": the popup closed"});
                 p.quit.stage = kQuitOff;
@@ -302,8 +312,8 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
                                std::to_string(GetLastError()) + "); close the game yourself, the save is done");
     }
 
-    // Quit anyway: the game should be gone by now. Still here, the popup says
-    // it didn't close, with Ok.
+    // Quitting without saving: the game should be gone by now. Still here, the
+    // popup says it didn't close, with Ok.
     if (q.stage == kQuitQuitting && !q.close_failed && now - q.since >= kQuitCloseWait) {
         {
             std::lock_guard<std::mutex> lock(p.quit_mutex);
@@ -313,9 +323,9 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             }
             q = p.quit;
         }
-        write_log(VISE_LOG_WARN, "Save & Quit: the game didn't close within " +
+        write_log(VISE_LOG_WARN, "Quit: the game didn't close within " +
                                      std::to_string(static_cast<int>(kQuitCloseWait)) +
-                                     " s of Quit anyway; the popup says so");
+                                     " s of its window's close; the popup says so");
     }
 
     // A note's time is up.
@@ -331,7 +341,8 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
     // Closed (Ok, Cancel, B): the pause menu gets its commands once the keys
     // that closed the popup were let go a moment, so the same press doesn't
     // go back to the pause menu as well.
-    if (q.stage == kQuitLeaving) {
+    // Before the note that asks for the pause menu to be closed too (by_hand).
+    if (q.stage == kQuitLeaving || (q.stage == kQuitResuming && q.by_hand && q.page)) {
         bool held = (buttons & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START)) != 0;
         for (const auto& k : p.keys)
             held = held || key_down(k.first);
@@ -346,17 +357,21 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             bool back = false;
             {
                 std::lock_guard<std::mutex> lock(p.quit_mutex);
-                if (p.quit.stage == kQuitLeaving && p.quit.page) {
-                    p.quit.stage = kQuitOff;
+                if (p.quit.stage == q.stage && p.quit.page) {
+                    if (q.stage == kQuitLeaving)
+                        p.quit.stage = kQuitOff;
+                    p.quit.since = now;
                     p.quit.page = false;
                     back = true;
                 }
             }
             if (back)
                 let_go_quit_page(p, true);
-            return false;
+            if (q.stage == kQuitLeaving)
+                return false;
         }
-        return true;
+        if (q.stage == kQuitLeaving)
+            return true;
     }
 
     const bool popup =
@@ -366,7 +381,7 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
         int pick = -1;
         const std::vector<Act> acts = quit_input(p, draw, buttons, now, pick);
         QuitDo todo = kQuitStay;
-        std::string quit_why;   // Quit anyway: why it couldn't save
+        std::string quit_as;   // quitting without saving: the button, and why the game couldn't save
         {
             std::lock_guard<std::mutex> lock(p.quit_mutex);
             QuitPopup& Q = p.quit;
@@ -379,15 +394,19 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
                         break;
                 }
                 if (todo == kQuitGoBack) {
-                    logs.push_back({VISE_LOG_INFO, std::string("Save & Quit: back to the pause menu (from ") +
+                    logs.push_back({VISE_LOG_INFO, std::string("Quit: back to the pause menu (from ") +
                                                        stage_name(Q.stage) + ")"});
                     Q.stage = kQuitLeaving;
                     Q.since = now;
                     p.quit_let_go_at = 0.0;
                 }
-                if (todo == kQuitGoQuit) {
-                    quit_why = Q.stage == kQuitRefused ? "it can't save: " + Q.refusal.why
-                                                       : "the last try didn't save: " + Q.tried_why;
+                if (todo == kQuitGoQuit || todo == kQuitGoUnsaved) {
+                    quit_as = std::string(todo == kQuitGoQuit ? "Quit anyway" : "Quit without saving") + " pressed" +
+                              (Q.stage == kQuitRefused ? " (it can't save: " + Q.refusal.why + ")"
+                               : Q.tried               ? " (the last try didn't save: " + Q.tried_why + ")"
+                                                       : std::string{});
+                    if (todo == kQuitGoQuit && Q.ignore)
+                        Q.closing = kClosingKept;
                     Q.stage = kQuitQuitting;
                     Q.since = now;
                     Q.button = 0;
@@ -396,12 +415,34 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             }
             q = Q;
         }
-        if (todo == kQuitGoQuit) {
-            // Quit anyway: the game's window is told to close now, from the
-            // pause menu (VODKA ends the game; no save is made). The popup
-            // keeps the pause menu's commands while it goes.
+        if (todo == kQuitGoQuit || todo == kQuitGoUnsaved) {
+            // Quit without saving, Quit anyway: the game's window is told to
+            // close now, from the pause menu (VODKA ends the game; no save is
+            // made). The popup keeps the pause menu's commands while it goes.
             p.quit_closed = true;
             const HWND window = game_window();
+            RunStart start;
+            {
+                std::lock_guard<std::mutex> lock(p.quit_mutex);
+                start = p.run_start;
+            }
+            if (todo == kQuitGoQuit) {
+                drop_quit_note(start);   // the last autosave counts
+            } else {
+                // This run's autosaves first (the game stands still behind the
+                // pause menu): the next start goes on from before them. Also
+                // when the game has to be closed by hand.
+                std::string how;
+                const Ignored done = ignore_this_run(start, process_started(), how);
+                logs.push_back({done == kIgnoredNow || !start.why.empty() ? VISE_LOG_INFO : VISE_LOG_WARN,
+                                "Quit without saving: " + how});
+                std::lock_guard<std::mutex> lock(p.quit_mutex);
+                if (p.quit.ignore)
+                    p.quit.closing = done == kIgnoredNow ? kClosingIgnored
+                                     : done == kIgnoredNextStart ? kClosingNextStart
+                                                                 : kClosingNotIgnored;
+                q = p.quit;
+            }
             const bool posted = window && PostMessageW(window, WM_CLOSE, 0, 0);
             const DWORD error = posted ? 0 : GetLastError();
             if (!posted) {
@@ -416,7 +457,7 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             for (const AutosaveBox& b : autosaves(folders))
                 where += (where.empty() ? "" : ", ") + utf8(leaf(b.path)) + " at v" + std::to_string(b.version);
             logs.push_back({posted ? VISE_LOG_INFO : VISE_LOG_WARN,
-                            "Save & Quit: Quit anyway pressed (" + quit_why + "): " +
+                            "Quit: " + quit_as + ": " +
                                 (posted    ? std::string("the game closes without saving (its window's close)")
                                  : !window ? std::string("the game's window wasn't found: the popup asks for the game "
                                                          "to be closed by hand")
@@ -435,13 +476,19 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
             const std::vector<AutosaveBox> before = autosaves(folders);
             const bool front = game_in_front();
             const uint32_t vk = vodka_menu_key(p.quit_controls);
+            p.quit_let_go_at = 0.0;
             {
                 std::lock_guard<std::mutex> lock(p.quit_mutex);
                 if (p.quit.stage == kQuitAsk) {
                     p.quit.stage = kQuitResuming;
+                    p.quit.by_hand = !vk;
                     p.quit.since = now;
                     p.quit_before = before;
                     p.quit_have_saves = !folders.empty();
+                    // The save about to be made is the player's own: nothing of
+                    // a Quit without saving before it (the game didn't close)
+                    // is done to it at the next start.
+                    drop_quit_note(p.run_start);
                 }
                 q = p.quit;
             }
@@ -450,15 +497,15 @@ bool quit_hud(Plugin& p, const vise_draw_api_v1* draw)
                 where += (where.empty() ? "" : ", ") + utf8(leaf(b.path)) + " at v" + std::to_string(b.version);
             if (vk && front) {
                 p.menu_vk = vk;
-                p.menu_quiet_until = now + 0.6;
+                p.menu_quiet_until = now + 2.6;   // (tap_key waits 2 s at most)
                 tap_key(vk);
             }
             logs.push_back({VISE_LOG_INFO,
                             std::string("Save & Quit pressed: ") +
                                 (vk && front ? "the pause menu closes (" + key_cap(vk, p.quit_layouts) +
                                                    ", VODKA's Menu key, pressed for the game)"
-                                             : !vk ? std::string("VODKA has no key for Menu: the popup asks for the "
-                                                                 "pause menu to be closed")
+                                             : !vk ? std::string("no key for Menu that could be pressed: the pause menu "
+                                                                 "has its commands back, and a note asks to close it")
                                                    : std::string("the game's window isn't in front: the popup asks "
                                                                  "for the pause menu to be closed")) +
                                 "; the autosave now: " +

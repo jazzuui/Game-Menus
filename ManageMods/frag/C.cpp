@@ -4,19 +4,32 @@ enum Tone { kPlain = 0, kGood, kWarn };
 
 // kAlt: the Y button. kClose: the Menu button (Start; Esc under VODKA). The
 // game closes its pause menu on it even while the page is up, so the page
-// closes at once too.
-enum Act { kUp = 0, kDown, kLeft, kRight, kAccept, kBack, kExtra, kAlt, kClose };
+// closes at once too. kClear (Delete): the setting's key goes. kPartUp and
+// kPartDown (PgUp, PgDn): the settings under the heading before and after (3.9.0).
+enum Act { kUp = 0, kDown, kLeft, kRight, kAccept, kBack, kExtra, kAlt, kClose, kClear, kPartUp, kPartDown };
 
 // When a mod takes a changed setting: at once, when the game starts again,
 // when the game goes on from the pause menu (a script: Street Scene), or its
 // notes don't say.
 enum class Takes { kUnknown = 0, kAtOnce, kAtStart, kOnResume };
 
+// Keys a settings file keeps as numbers (3.8.0): a key's code, 66 is B. `ctrl`,
+// `shift` and `alt` are what each of these adds to it when it is held with the
+// key (with 256, Ctrl+B is 322); 0: the mod takes no key held with it.
+struct KeyCodes {
+    bool on = false;
+    uint32_t ctrl = 0, shift = 0, alt = 0;
+    bool told = false;             // modsettings.ini says so; else the page takes the file's numbers for them (3.9.0)
+    explicit operator bool() const { return on; }
+};
+
 // How a key setting of a mod that isn't made for this page is written: by a
 // name its notes give keys (PageUp, HOME ...), F1 to F<n>, number pad keys as
 // NumPad5 or Num5, a letter as itself, a hex code (0x4A), keys held together
-// (Ctrl+Shift+A).
+// (Ctrl+Shift+A), or as a number and nothing else (KeyCodes).
 struct KeyStyle {
+    KeyCodes codes;
+    bool all = false;              // any key, the mouse's buttons and its wheel too, by its one word (kAnyKeys; 3.9.0)
     bool hex = false;
     bool combos = false;
     bool chars = false;
@@ -42,9 +55,13 @@ struct Row {
     // A key:
     uint32_t vk = 0;               // 0: none, or a key the page has no name for (then `text` is shown)
     uint32_t held = 0;             // Ctrl, Shift and Alt held with it (VISE_KEY_MOD_*)
-    std::wstring default_text;
+    std::wstring default_text;     // as the file would have it
     uint32_t default_vk = 0;
-    std::vector<uint32_t> refuse;
+    uint32_t default_held = 0;
+    std::string default_cap;       // as the page names it
+    bool default_known = true;     // false: its default= names no key the page can read (3.8.0): left alone
+    std::vector<std::pair<uint32_t, uint32_t>> refuse;   // keys it can't take, each with what is held with it
+    bool needed = false;           // it can't be without a key, says modsettings.ini (keys_needed=; 3.8.0)
     bool alone = false;            // modsettings.ini's alone=1: where the key works the game gets no keys
     KeyStyle style;
     // One of `choices`:
@@ -53,10 +70,18 @@ struct Row {
     bool has_min = false, has_max = false;
     double min = 0.0, max = 0.0, step = 1.0;
     int decimals = 0;
+    // When its mod takes a change of it, and its value in the file as saved and
+    // as the game started with it: two values once the page saved another one
+    // while the game runs (3.7.2).
+    Takes takes = Takes::kUnknown;
+    std::wstring saved;
+    std::wstring started;
 };
 
-// What a mod is to the game: VODKA loads it, VISE loads it, VISE runs it.
-enum ModKind { kVodkaMod = 0, kVisePlugin, kViseScript };
+// What a mod is to the game: VODKA loads it, VISE loads it, VISE runs it. Or
+// it runs on its own, beside the game, and only its settings are here (3.8.0:
+// modsettings.ini's program=, for an editor that runs in a copy of the game, say).
+enum ModKind { kVodkaMod = 0, kVisePlugin, kViseScript, kOwnProgram };
 
 // A file (or a folder) of a mod: where it is with the mod turned on and with
 // it turned off.
@@ -77,18 +102,27 @@ struct ModRow {
     int kind = kVodkaMod;          // its own file's (ModKind)
     std::wstring key;              // its name to match by (match_name)
     std::vector<ModFile> files;    // its files, its own first; none: only its modsettings.ini was found
+    std::wstring program;          // kOwnProgram: the file that starts it (`running`: that file is there)
     bool on = true;                // turned on, as found (its own file in place)
     bool want_on = true;           // turned on once saved: its switch
     int group = 0;                 // its group in the list, as sorted when the page opened (sort_mods)
     bool turned = false;           // turned on or off by the page while the game runs: the game has it as it started
+    bool mend = false;             // its switch was turned and back: once saved, its files that aren't on or off as
+                                   // its own one is go along (3.8.0)
     std::string link;              // its GitHub page: "github.com/owner/repo"
     std::string needs;             // the mod it needs, by name
     std::wstring folder;           // its folder in the mods folder, when that has a modsettings.ini
     std::wstring file;             // its settings file ("": none)
     bool street = false;           // Street Scene's: `file` is its script storage (JSON), and a change goes to its race script too
-    Takes takes = Takes::kUnknown; // when it takes a change to that file
-    bool live = true;              // modsettings.ini: it takes a changed key at once
+    Takes takes = Takes::kUnknown; // when it takes a change its notes say nothing of, if the page knows (3.7.2)
+    Takes keys_take = Takes::kUnknown;   // when it takes a changed key of its modsettings.ini (live=; not there: not known)
+    bool watched = false;          // a script (nothing else): VISE starts and stops it while the game runs (3.7.2)
     std::vector<KeyInfo> declared; // modsettings.ini's keys
+    KeyCodes codes;                // its settings file keeps keys as numbers, says modsettings.ini (keys=codes ...)
+    std::vector<std::wstring> keys_refused;   // what none of its keys can be, by name (keys_refused=; 3.8.0)
+    std::vector<std::wstring> keys_needed;    // its settings that can't be without a key (keys_needed=; 3.8.0)
+    bool keys_shared = false;      // one key may do several of its things (keys_shared=1; 3.8.0)
+    bool keys_all = false;         // its keys are the game's own controls: any key will do (keys=all; 3.9.0)
     std::optional<std::string> disk;   // its settings file as found (none: there is none yet)
     std::optional<std::string> draft;  // its settings file as changed here, not saved yet
     std::vector<std::string> edits;    // what was changed here, for the log ("move_left_key=H")
@@ -122,6 +156,16 @@ struct Page {
     int button = 0;                // the window: 0 Ok, 1 Cancel; the question: a LeaveButton
     ModRow before;                 // the window's mod as it was when the window opened (Cancel)
     bool capture = false;          // waiting for a key for `row`
+    double esc_at = -1.0;          // Esc is held while it waits, since when; less than 0: it isn't (3.9.0)
+    uint32_t held_alone = 0;       // Shift, Ctrl or Alt pressed while it waits: the new key once let go (3.9.0)
+    bool wait_front = false;       // the game's window was in front while it waits (3.9.0)
+    double click_at = -10.0, wheel_at = -10.0;   // the mouse last clicked on the page, and turned its wheel there (3.9.0)
+    bool wheel_spent = false;      // the wheel's turn was picked as a key: the rest of it moves nothing (3.9.0)
+    // While the page waits for a key the game gets none (3.9.0): in the start
+    // menu, and in the pause menu when the mod that has the game's keys sees to
+    // it (ModPageOpen). Else the game closes its pause menu on Menu (Esc) then too.
+    bool keeps_keys = false;
+    bool mouse_swapped = false;    // Windows has the mouse's buttons changed over; a mod sees them as they are
     int repeats = 0;               // left or right held this many steps: bigger steps for a number
     std::string status;            // the last thing done, or what to do now
     Tone tone = kPlain;
@@ -129,7 +173,7 @@ struct Page {
     bool restart = false;          // closed by Save & Restart: the game is restarting
     std::string back_key = "Esc";  // the keyboard's Back key, as the page names it (Backspace when Esc is Menu)
     std::string alt_key;           // the keyboard's key for Y, as the page names it ("F"); empty: none
-    bool pad = false;              // a pad is what is used now: its buttons are named, else the keyboard's
+    std::string accept_key = "Enter", extra_key = "Space";   // those for A and X (3.9.0); empty: none
     int mod_top = 0;               // the first row shown, when a list scrolls
     int row_top = 0;
     // The window's row the list was last moved for. Keys move the highlight
@@ -146,6 +190,21 @@ struct Page {
     // The key hints at the foot. 3.5.0: Start Menu can ask for none (Open's
     // flag 2); the game's page always has them.
     bool hints = true;
+    // A mod's settings by themselves (3.10.0), opened by that mod's own line in
+    // the pause menu (own_line): no list of mods beside them, their headings as
+    // tabs. What is changed there is saved by itself (save_itself): no Ok, no
+    // question on the way out.
+    bool alone = false;
+    std::string title;             // the page's title then: that line's words, in capitals
+    std::string tab_keys[2];       // the keyboard's keys for the tab before and after, as the page names them
+    std::string first_back;        // its key for Back that the game's own menus name (R)
+    int part_hover = -1;           // the tab under the mouse (less than 0: none)
+    std::optional<std::string> edited;   // the settings as changed and not saved yet, when last looked at
+    double edited_at = 0.0;        // when they last changed
+    double save_next = 0.0;        // a save failed: when it is tried again (0: none did)
+    double opened_at = -1.0e9;     // when it opened (3.10.0): the second click of a double click isn't for it
+    int sure_row = -1;             // the setting that waits for a second press (sure)
+    double sure_at = 0.0;          // when it was pressed first
 };
 
 // A file of a mod the page turned off while the game runs (3.5.3). The mod
@@ -168,6 +227,12 @@ struct OffFiles {
 struct Env {
     std::vector<HKL> layouts;
     std::vector<Control> controls;
+    // The mod that has the game's keys in VODKA's place while it runs (3.9.0:
+    // its modsettings.ini's menu_keys=), and its keys for the menus' buttons.
+    // `controls` is empty then: VODKA makes nothing of the keys.
+    std::string keys_by;
+    std::vector<Control> menus;
+    std::function<bool()> alt_gr;  // whether the right Alt is down (AltGr comes as Ctrl, then Alt)
     std::function<std::optional<std::string>(const std::wstring&)> read;
     std::function<bool(const std::wstring&, const std::string&, std::string*)> write;
     std::function<void(const std::string&)> log;

@@ -7,7 +7,8 @@ namespace {
 // the game's menus answer, then the arrows, Enter, Space, Esc and Backspace
 // where VODKA gives them nothing. A Menu key (Esc under VODKA) closes the
 // page: the game closes its pause menu on that button even while the page is
-// up.
+// up. Delete, PgUp and PgDn are the page's own (3.9.0); LB and RB, the menus'
+// tabs, do what those two do, with the keys that do nothing else here (3.10.0).
 std::vector<std::pair<uint32_t, Act>> menu_keys(const std::vector<Control>& controls)
 {
     std::vector<std::pair<uint32_t, Act>> keys;
@@ -29,21 +30,29 @@ std::vector<std::pair<uint32_t, Act>> menu_keys(const std::vector<Control>& cont
     }
     const std::pair<uint32_t, Act> plain[] = {{VK_UP, kUp},       {VK_DOWN, kDown},     {VK_LEFT, kLeft},
                                               {VK_RIGHT, kRight}, {VK_RETURN, kAccept}, {VK_SPACE, kExtra},
-                                              {VK_ESCAPE, kBack}, {VK_BACK, kBack}};
+                                              {VK_ESCAPE, kBack}, {VK_BACK, kBack},     {VK_DELETE, kClear},
+                                              {VK_PRIOR, kPartUp}, {VK_NEXT, kPartDown}};
     for (const auto& k : plain)
         add(k.first, k.second);
+    for (const Control& c : controls) {
+        if (c.name == L"lb" || c.name == L"rb")
+            add(c.vk, c.name == L"lb" ? kPartUp : kPartDown);
+    }
     return keys;
 }
 
 // The keyboard's Back key, as the page names it: Esc, unless Esc closes the
-// page (VODKA's Menu key); then Backspace.
-std::string back_key_name(const std::vector<std::pair<uint32_t, Act>>& keys)
+// page (VODKA's Menu key); then Backspace; or else (a mod has VODKA's place;
+// 3.9.0) the first key that goes back. The mouse's right button always does.
+std::string back_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, const std::vector<HKL>& layouts = {})
 {
-    for (const auto& k : keys) {
-        if (k.first == VK_ESCAPE)
-            return k.second == kBack ? "Esc" : "Backspace";
+    for (const uint32_t vk : {static_cast<uint32_t>(VK_ESCAPE), static_cast<uint32_t>(VK_BACK), 0u}) {
+        for (const auto& k : keys) {
+            if (k.second == kBack && (k.first == vk || !vk))
+                return key_cap(k.first, layouts);
+        }
     }
-    return "Esc";
+    return "Right Mouse";
 }
 
 // The keyboard's key for Y (VODKA's), as the page names it ("F"); empty: none.
@@ -56,15 +65,214 @@ std::string alt_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, cons
     return {};
 }
 
-// Left and right Shift, Ctrl and Alt as one key each (as bindings.ini names them).
-uint32_t plain_vk(uint32_t vk)
+// The keyboard's key for `act`, as the page names it: `usual` where that one
+// does it (Enter, Space), else the first that does; none: `without` (3.9.0).
+std::string act_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, Act act, uint32_t usual,
+                         const std::vector<HKL>& layouts, const char* without = "")
 {
-    switch (vk) {
-    case VK_LSHIFT: case VK_RSHIFT: return VK_SHIFT;
-    case VK_LCONTROL: case VK_RCONTROL: return VK_CONTROL;
-    case VK_LMENU: case VK_RMENU: return VK_MENU;
-    default: return vk;
+    std::string first;
+    for (const auto& k : keys) {
+        if (k.second != act)
+            continue;
+        if (k.first == usual)
+            return key_cap(usual, layouts);
+        if (first.empty())
+            first = key_cap(k.first, layouts);
     }
+    return first.empty() ? without : first;
+}
+
+// How the page names the keys that work it.
+// The key for the tab before or after: the menus' own, else PgUp or PgDn (3.10.0).
+std::string tab_key_name(const std::vector<std::pair<uint32_t, Act>>& keys, Act act, const std::vector<HKL>& layouts)
+{
+    std::string name;
+    for (const auto& k : keys) {
+        if (k.second != act)
+            continue;
+        name = key_cap(k.first, layouts);
+        if (k.first != VK_PRIOR && k.first != VK_NEXT)
+            break;
+    }
+    return name;
+}
+
+// The first key for Back: the one the game's own menus name where a mod has their keys (3.10.0).
+std::string first_back_name(const std::vector<std::pair<uint32_t, Act>>& keys, const std::vector<HKL>& layouts)
+{
+    const auto back = std::find_if(keys.begin(), keys.end(), [](const auto& k) { return k.second == kBack; });
+    return back == keys.end() ? std::string() : key_cap(back->first, layouts);
+}
+
+// Back's name in Quit's popup: where a mod has the game's keys (`by_mod`) the pause menu's own, else as on the pages.
+std::string quit_back_name(const std::vector<std::pair<uint32_t, Act>>& keys, const std::vector<HKL>& layouts, bool by_mod)
+{
+    const std::string first = by_mod ? first_back_name(keys, layouts) : std::string();
+    return first.empty() ? back_key_name(keys, layouts) : first;
+}
+
+void name_keys(Page& page, const std::vector<std::pair<uint32_t, Act>>& keys)
+{
+    page.tab_keys[0] = tab_key_name(keys, kPartUp, page.layouts);
+    page.tab_keys[1] = tab_key_name(keys, kPartDown, page.layouts);
+    page.first_back = first_back_name(keys, page.layouts);
+    page.back_key = back_key_name(keys, page.layouts);
+    page.alt_key = alt_key_name(keys, page.layouts);
+    page.accept_key = act_key_name(keys, kAccept, VK_RETURN, page.layouts, "Left Mouse");
+    page.extra_key = act_key_name(keys, kExtra, VK_SPACE, page.layouts);
+}
+
+// ----------------------------------- a mod in VODKA's place (3.9.0) ----
+//
+// A mod can have the game's keys itself, VODKA's own keyboard mode off (that
+// doesn't change bindings.ini). It says so in its modsettings.ini's [mod], with
+// the settings that stand for the buttons the menus know, as bindings.ini names
+// those:
+//
+//   menu_keys=A menu_confirm menu_confirm_2, B menu_back, X option, Menu pause
+//   esc_back=esc_goes_back     ; the switch that makes Esc go back (B)
+//
+// While it runs the page and Quit answer these keys, as the game's menus do.
+// With nothing at all for Menu it is Esc (the pause menu always has a key).
+struct ModControls {
+    std::string mod;                 // the mod's name; empty: none runs that has VODKA's place
+    std::vector<Control> controls;   // its keys for the menus' buttons
+};
+
+// `runs`: whether the mod of a folder of the mods folder (by its name) runs.
+ModControls mod_controls(const std::wstring& root, const Env& env, const std::function<bool(const std::wstring&)>& runs)
+{
+    ModControls out;
+    if (root.empty() || !env.list || !env.read)
+        return out;
+    for (const auto& [name, is_folder] : env.list(root)) {
+        const std::wstring folder = root + L"\\" + name;
+        const auto bytes = is_folder ? env.read(folder + L"\\modsettings.ini") : std::nullopt;
+        if (!bytes || bytes->find("menu_keys") == std::string::npos)
+            continue;
+        const Pairs lines = read_pairs(*bytes);
+        const std::vector<std::wstring> groups = split_list(lookup(lines, L"menu_keys"));
+        if (groups.empty() || !runs(name))
+            continue;
+        const ModInfo info = read_mod_info(*bytes);
+        const FileValues values(info.file.empty()           ? std::nullopt
+                                : is_full_path(info.file) ? env.read(info.file)
+                                                          : env.read(folder + L"\\" + info.file));
+        const auto default_of = [&](const std::wstring& id) {
+            for (const KeyInfo& k : info.keys) {
+                if (same_word(from_utf8(k.id), id))
+                    return k.default_text;
+            }
+            return std::wstring();
+        };
+        const auto value_of = [&](const std::wstring& id) { return values.last(id).value_or(default_of(id)); };
+        const std::wstring how = lookup(lines, L"keys");
+        const KeyCodes codes = key_codes(how);
+        bool menu = false;   // something is there for Menu
+        const auto add = [&](const std::wstring& button, uint32_t vk) {
+            menu = menu || same_word(button, L"menu");
+            // (The page and Quit take the keyboard's: a mouse button for a menu is the mod's own to press.)
+            if (vk > VK_XBUTTON2 && vk < 0xFFu)
+                out.controls.push_back({plain_vk(vk), action_words(button), lower(button)});
+        };
+        for (const std::wstring& group : groups) {
+            const std::vector<std::wstring> words = pieces(group, L" \t");
+            for (std::size_t i = 1; i < words.size(); ++i) {
+                uint32_t vk = 0, held = 0;
+                if (any_keys(how)) {
+                    const std::wstring text = value_of(words[i]);
+                    // (No word for a key: such a mod goes by its default then.)
+                    vk = any_key(any_key(text) || says_no_key(text) ? text : default_of(words[i]));
+                }
+                else if (codes)
+                    read_code(value_of(words[i]), codes, vk, held);
+                else
+                    read_key(value_of(words[i]), env.layouts, vk, held);
+                if (vk && !held)
+                    add(words[0], vk);
+            }
+        }
+        const std::wstring back = lookup(lines, L"esc_back"), on = back.empty() ? std::wstring() : lower(trim(value_of(back)));
+        if (on == L"1" || on == L"on" || on == L"yes" || on == L"true") {
+            out.controls.erase(std::remove_if(out.controls.begin(), out.controls.end(),
+                                              [](const Control& c) { return c.vk == VK_ESCAPE; }),
+                               out.controls.end());
+            add(L"B", VK_ESCAPE);
+        } else if (!menu) {
+            add(L"Menu", VK_ESCAPE);
+        }
+        out.mod = info.name.empty() ? utf8(name) : info.name;
+        return out;
+    }
+    return out;
+}
+
+// The keys of the menus' buttons: that mod's, else VODKA's.
+const std::vector<Control>& menus_controls(const Env& env)
+{
+    return env.keys_by.empty() ? env.controls : env.menus;
+}
+
+// ----------------------- a mod's own line in the pause menu (3.10.0) ----
+//
+// A mod can have a line of its own in the pause menu, above Manage Mods, that
+// opens its settings by themselves (Page::alone). Its modsettings.ini's [mod]
+// says what the line is called:
+//
+//   pause_menu=Keybinds
+//
+// VISE has room for four lines of all its plugins together, two of them this
+// one's: the first mod that asks has one, while it runs.
+struct OwnLine {
+    std::wstring folder;   // the mod's folder in the mods folder, its name; empty: no mod's
+    std::string mod;       // the mod's name
+    std::string label;     // what the line says
+};
+
+// Whether a line can be called that: up to 24 characters, not as this plugin's own two (or this mod).
+bool line_label(const std::wstring& text)
+{
+    return !text.empty() && text.size() <= 24 && !same_word(text, from_utf8(kRowLabel)) && !same_word(text, L"Quit") &&
+           !same_word(text, L"Manage Mods") && std::none_of(text.begin(), text.end(), [](wchar_t c) { return c < L' '; });
+}
+
+// The mods that ask for one, by their modsettings.ini, whether they run or not. Not to be looked up before the game has
+// loaded: a mod can write that file itself, at its own first start.
+std::vector<OwnLine> lines_asked(const std::wstring& root, const Env& env)
+{
+    std::vector<OwnLine> out;
+    if (root.empty() || !env.list || !env.read)
+        return out;
+    for (const auto& [name, is_folder] : env.list(root)) {
+        const auto bytes = is_folder ? env.read(root + L"\\" + name + L"\\modsettings.ini") : std::nullopt;
+        if (!bytes || bytes->find("pause_menu") == std::string::npos)
+            continue;
+        const std::wstring label = trim(lookup(read_pairs(*bytes), L"pause_menu"));
+        if (label.empty())
+            continue;
+        const std::string called = read_mod_info(*bytes).name;
+        out.push_back({name, called.empty() ? utf8(name) : called, utf8(label)});
+    }
+    return out;
+}
+
+// The one of them that gets it: the first that runs. `runs` as for mod_controls; `log`: what is said of one that gets none.
+OwnLine own_line(const std::vector<OwnLine>& asked, const std::function<bool(const std::wstring&)>& runs,
+                 const std::function<void(const std::string&)>& log)
+{
+    OwnLine out;
+    for (const OwnLine& one : asked) {
+        if (!runs(one.folder))
+            continue;
+        if (!line_label(from_utf8(one.label)))
+            log(one.mod + " can't have the line \"" + one.label + "\" in the pause menu (24 characters at most, and none "
+                          "that is there already)");
+        else if (!out.folder.empty())
+            log(one.mod + " asks for a line in the pause menu too: there is room for one, and " + out.mod + " has it");
+        else
+            out = one;
+    }
+    return out;
 }
 
 // ------------------------------------------------------ the restart ----
