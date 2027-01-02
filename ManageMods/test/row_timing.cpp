@@ -27,6 +27,8 @@
 #include <tuple>
 #include <vector>
 
+#define MM_VERSION "3.10.1"      // the version under test: its name at VISE, and in the log
+
 namespace {
 
 struct Fake {
@@ -599,7 +601,7 @@ int wmain(int argc, wchar_t** argv)
         const auto host = make_host(true);
         vise_plugin_info_v1 info{};
         check(init(&host, &info) == VISE_OK, "1: init");
-        check(std::string(info.version.data, info.version.len) == "3.10.0", "1: version 3.10.0");
+        check(std::string(info.version.data, info.version.len) == MM_VERSION, "1: version " MM_VERSION);
         check(g.attempts == 0, "1: no row while VISE loads the plugin");
         check(logged("joins the pause menu, below Settings, with \"Quit\" below it, once the game has loaded"),
               "1: the log says it waits, and Quit with it");
@@ -1428,7 +1430,7 @@ int wmain(int argc, wchar_t** argv)
             put_save(autosave, 15, unix_now() + 1, L"(Autosave) Side Door", 'c');
             auto next = start([] {});
             check(init(&next, &info2) == VISE_OK &&
-                      logged("I [ManageMods] v3.10.0: Quit without saving, last time: the game made one more autosave while it "
+                      logged("I [ManageMods] v" MM_VERSION ": Quit without saving, last time: the game made one more autosave while it "
                              "closed; that run's autosaves are ignored") &&
                       back_as(16) && names(aside).size() == 2 && read(note).empty(),
                   "7m: the next start: one the game still made as it closed is ignored too, before the game reads its saves");
@@ -1601,7 +1603,7 @@ int wmain(int argc, wchar_t** argv)
             const std::wstring waits = ours + L"\\not put back";
             auto next = start([] {});
             check(init(&next, &info2) == VISE_OK &&
-                      logged("W [ManageMods] v3.10.0: Quit without saving, last time: that run's autosaves couldn't be ignored: it isn't "
+                      logged("W [ManageMods] v" MM_VERSION ": Quit without saving, last time: that run's autosaves couldn't be ignored: it isn't "
                              "as it was when the game started; the autosave from before that run is kept in ") &&
                       autosave_is(13, 'b') && read(note).empty() && names(waits).size() == 1 &&
                       read(waits + L"\\" + names(waits)[0] + L"\\SARC0015~f3ad35e1a05a7da0\\v12\\0") == std::string(2012, 'q'),

@@ -185,7 +185,7 @@ namespace {
 
 using namespace modsettings;
 
-constexpr const char* kVersion = "3.10.0";
+constexpr const char* kVersion = "3.10.1";
 // What the menus call it (3.10.0: "Mods" there; the project, its files and the log say Manage Mods).
 constexpr char kRowLabel[] = "Mods";
 constexpr char kRowLabelBefore[] = "Manage Mods";   // up to 3.9.0, and where another plugin has a row "Mods"

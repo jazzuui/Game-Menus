@@ -1,4 +1,4 @@
-Manage Mods 3.10.0 - every installed mod in the pause menu, and Quit
+Manage Mods 3.10.1 - every installed mod in the pause menu, and Quit
 ====================================================================
 
 What it does
@@ -539,6 +539,11 @@ README is in: ManageMods in the mods folder. That is
 when the game starts without one. VISE loads plugins only from plugins\, so
 the spare copy here does nothing until it is copied there.
 
+Changes in 3.10.1
+-----------------
+  - The palm trees behind the page are drawn cleanly: the scraps around them and
+    the leaf that was cut off are gone. Everything else is as in 3.10.0.
+
 Changes in 3.10.0
 -----------------
   - The pause menu's row and its page are called Mods. The mod itself, its files
@@ -757,10 +762,10 @@ VISE 0.9.1 or later (pause menu rows for plugins and its overlay drawing).
 VODKA itself is not changed. Tested with GTA VI 1.0.2.1 under VODKA 0.8.1
 (the launcher's build) and VISE 0.9.1 and 0.9.7; the start menu page with
 Start Menu 1.2.0 and 1.3.0. With VISE 0.9.8 only the two pause menu rows were
-tested, outside the game. 3.8.0 and later: under Vodka Continued 1.1.3 with VISE
-1.2.2. The rows without icons need this version of the game and a VISE that lets
-plugins into the game's code (0.9.0 on); otherwise they keep their icons, and
-VISE's log says why.
+tested, outside the game. 3.8.0 to 3.10.0: under Vodka Continued 1.1.3 with VISE
+1.2.2; 3.10.1: under 1.1.5 with VISE 1.2.6. The rows without icons need this
+version of the game and a VISE that lets plugins into the game's code (0.9.0
+on); otherwise they keep their icons, and VISE's log says why.
 
 On VISE 0.9.0, picking a plugin's pause menu row opens the game's own
 Settings page instead: VISE never calls the plugin (fixed in VISE 0.9.1).

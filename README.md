@@ -12,15 +12,15 @@ Each one works without the other. With both, Start Menu's Mods row opens Manage 
 
 ![Start Menu: Start game, Saves, Settings, Mods and Quit under the game's logo, on a darkened sunset](docs/start-menu.jpg)
 
-**Download: [Start Menu 1.8.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.8.0) · [Manage Mods 3.10.0](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.10.0)**
+**Download: [Start Menu 1.8.0](https://github.com/jazzuui/Game-Menus/releases/tag/start-menu-v1.8.0) · [Manage Mods 3.10.1](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.10.1)**
 
 **Fluxer server:** [midnightswan.dev/fluxer](https://midnightswan.dev/fluxer), for questions, ideas and news.
 
 ## What you need
 
 - A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
-- Vodka Continued, which plays the game on PC. These versions were tested with 1.1.3. From 1.1.4 on it has two renderers: choose Legacy. The mods haven't been tried with the Native one.
-- For Manage Mods, and for Start Menu's story %: VISE in the port's folder (`vise_core.dll` and a `plugins` folder beside `vodka-continued.exe`). Tested with VISE 1.2.2. Start Menu itself doesn't need VISE.
+- Vodka Continued, which plays the game on PC. These versions were tested with 1.1.5. From 1.1.4 on it has two renderers: choose Legacy. The mods haven't been tried with the Native one.
+- For Manage Mods, and for Start Menu's story %: VISE in the port's folder (`vise_core.dll` and a `plugins` folder beside `vodka-continued.exe`). Tested with VISE 1.2.6. Start Menu itself doesn't need VISE.
 
 The versions before these (up to Start Menu 1.4.0 and Manage Mods 3.5.3) were tested with VODKA 0.8.1 and VISE 0.9.1.
 
@@ -402,7 +402,7 @@ The source (`ManageMods/manage_mods.cpp`, near "the page opened from the start m
 ### Installing Manage Mods
 
 1. Close the game.
-2. Download `ManageMods-3.10.0.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.10.0) and open it.
+2. Download `ManageMods-3.10.1.zip` from [its release](https://github.com/jazzuui/Game-Menus/releases/tag/manage-mods-v3.10.1) and open it.
 3. Copy `ManageMods.asi` from the zip's `plugins` folder into `<port>\plugins`.
 4. Start the game. The rows join the pause menu once the game has loaded.
 
@@ -484,6 +484,9 @@ You need Visual Studio 2022 (or its Build Tools) with C++ for Start Menu and Man
 - Start game and Quit at the left of the game's start screen, on the darkened sunset, with the keyboard, the mouse or an Xbox controller.
 
 ### Manage Mods
+
+**3.10.1**
+- The palm trees behind the page are drawn cleanly: the scraps around them and the leaf that was cut off are gone. Everything else is as in 3.10.0.
 
 **3.10.0**
 - The pause menu's row and its page are called Mods. The mod itself, its files and its log are still Manage Mods.
